@@ -7,7 +7,8 @@
 
 ## Branches and reviews
 - Never push directly to main or merge PRs without explicit owner approval.
-- M0–M3 are merged into main. M4 development stays in feat/m4-multimodal-fusion (PR #2); later stages use separate feature branches and PRs. Never push directly to main or merge without explicit owner approval.
+- M0–M5 are merged into main (M4 PR #2, M5 PR #3); M6 development stays in feat/m6-acoustic-memory and a separate PR. Never push directly to main or merge without explicit owner approval.
+- M6 follows docs/M6_ARCHITECTURE.md, docs/M6_ADR.md and docs/M6_ROADMAP.md. Deliver functional slices first; targeted tests and real CI, no test-only feature growth. Keep M1–M5 behavior and the separate libaudition simulator out of M6 scope.
 - Website documentation, Sphinx/Furo theme, Mermaid viewer and GitHub Pages workflow belong ONLY in the separate documentation branch. Deploy Pages from documentation. Do not merge website-only work into main or the runtime PR.
 - Changes to libaudition require a separate feature branch and a separate PR in ARDev1161/libaudition for owner review; never edit libaudition main. Link the dependency PR and pin the tested revision when necessary.
 
