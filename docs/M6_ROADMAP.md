@@ -1,12 +1,12 @@
 # M6 detailed implementation roadmap
 
 Approved architecture: [M6_ARCHITECTURE.md](M6_ARCHITECTURE.md); [M6_ADR.md](M6_ADR.md).
-Branch: feat/m6-acoustic-memory; initial baseline 752c0de. Status: NOT STARTED (documentation only).
+Branch: feat/m6-acoustic-memory; initial baseline 752c0de. Status: M6.1 IN PROGRESS.
 Goal: usable persistent acoustic memory, spatial summaries and advisory reasoning. M6 does not reopen M0–M5 or require the acoustic simulator. Work in order; optional adapters do not block the core.
 
 | ID | Priority | Functional increment and exit criteria | Status |
 | --- | --- | --- | --- |
-| M6.1 | P0 | Canonical session-tagged event stream (additive), audition_memory package, SQLite store with migrations and bounded writer, ingestion, lifecycle/dedup, typed paginated search and status, opt-in launch. Demonstrate events written, reopened and queried across process restart; duplicate/reorder/restart handling and bounded queues. | TODO |
+| M6.1 | P0 | Canonical session-tagged event stream (additive), audition_memory package, SQLite store with migrations and bounded writer, ingestion, lifecycle/dedup, typed paginated search and status, opt-in launch. Demonstrate events written, reopened and queried across process restart; duplicate/reorder/restart handling and bounded queues. | IN PROGRESS |
 | M6.2 | P0 | Exact-time TF2 observer pose, optional bearing and verified metric enrichment with provenance; map ID/revision partitioning; configurable zone polygons, spatial query and room summaries. Demonstrate same event with/without pose, different map revisions, heard-in vs source-in; diagnostics cannot become verified positions. | TODO |
 | M6.3 | P1 | Distinct-event counts/durations, exposure-aware baseline when available, configurable comparison windows, minimum evidence and change advisory with evidence IDs. Demonstrate recurrent event and meaningful change on deterministic history; insufficient/incompatible data stays unknown. | TODO |
 | M6.4 | P1 | Expiring revisit advisory with evidence/location kind, bounded ranking and dedup; operator query/acceptance boundary. Demonstrate querying a proposal from recorded history; no direct motion; old map/expired candidates rejected. | TODO |

@@ -15,6 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SemanticProgress.msg"
   "msg/SoundClassification.msg"
   "msg/AcousticEvent.msg"
+  "msg/CanonicalAcousticEvent.msg"
   "msg/AcousticScene.msg"
   "msg/AttentionTarget.msg"
   "msg/CameraAimProposal.msg"
