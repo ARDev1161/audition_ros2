@@ -27,6 +27,8 @@ def run():
     pub = node.create_publisher(AttentionTarget, NS + "/attention/target_base", 10)
     client = ActionClient(node, LookAtSound, NS + "/look_at_sound")
     stamp = 100
+    active_source = ""
+    goal_number = 0
     try:
         assert client.wait_for_server(timeout_sec=25), "LookAtSound action unavailable"
         until = time.monotonic() + 10
@@ -35,12 +37,30 @@ def run():
         assert pub.get_subscription_count() > 0
 
         def goal(timeout_ms):
+            nonlocal active_source, goal_number
+            goal_number += 1
+            # A late message from another cadence case cannot count towards
+            # this one's distinct source filter.
+            active_source = "tracked-" + str(goal_number)
+            states = []
             request = LookAtSound.Goal()
-            request.source_id = "tracked"
+            request.source_id = active_source
             request.timeout_ms = timeout_ms
-            handle = wait(node, client.send_goal_async(request))
+            handle = wait(node, client.send_goal_async(
+                request, feedback_callback=lambda msg:states.append(msg.feedback.state)))
             assert handle.accepted
-            return handle.get_result_async()
+            return handle.get_result_async(), states
+
+        def observed(result, states, count, after=0):
+            # The production cadence contract uses accepted callback arrival,
+            # not sender sleep. Anchor the negative timing probes to actual
+            # feedback from this goal. Never pass on an unobserved premise.
+            expected = f"confirming_bearing:{count}/3"
+            end = time.monotonic() + 0.5
+            while expected not in states[after:] and time.monotonic() < end:
+                assert not result.done(), ("goal completed before expected feedback",expected,states)
+                rclpy.spin_once(node, timeout_sec=0.02)
+            assert expected in states[after:], ("expected ingress confirmation",expected,states)
 
         def send(delay=0.0, repeats=2):
             nonlocal stamp
@@ -49,7 +69,7 @@ def run():
             stamp += 1
             msg = AttentionTarget()
             msg.valid = True
-            msg.source_id = "tracked"
+            msg.source_id = active_source
             msg.source_generation = 1
             msg.scene_generation = 7
             msg.header.frame_id = "base_link"
@@ -64,24 +84,29 @@ def run():
             time.sleep(0.04)
 
         # Three updates in a burst: at most two should meet 180ms spacing.
-        result = goal(900)
+        result, states = goal(900)
         send()
         send()
         send()
         assert wait(node, result).status == GoalStatus.STATUS_ABORTED, "burst counted"
 
         # Gap > 750 ms breaks the run, even though each sample is fresh.
-        result = goal(1900)
+        result, states = goal(1900)
         send()
+        observed(result,states,1)
         send(delay=0.85)
         send()
         assert wait(node, result).status == GoalStatus.STATUS_ABORTED, "gap bridged"
 
         # Three samples spaced >180 ms but spanning >900 ms restart the run.
-        result = goal(2500)
+        result, states = goal(2500)
         send()
-        send(delay=0.55)
-        send(delay=0.55)
+        observed(result,states,1)
+        send(delay=0.50)
+        observed(result,states,2)
+        before_third=len(states)
+        send(delay=0.50)
+        observed(result,states,1,after=before_third)
         assert wait(node, result).status == GoalStatus.STATUS_ABORTED, "window bridged"
 
         # Fresh sequences are bounded by the configured 900ms window.
@@ -93,7 +118,7 @@ def run():
         recovered = False
         outcomes = []
         for attempt in range(3):
-            result = goal(2500)
+            result, states = goal(2500)
             send(repeats=2)
             send(delay=0.28, repeats=2)
             send(delay=0.28, repeats=2)

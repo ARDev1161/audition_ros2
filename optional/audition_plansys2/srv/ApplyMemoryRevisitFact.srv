@@ -1,0 +1,17 @@
+# Explicit acknowledgement request, not authentication or movement authorization.
+string robot_id
+string instance
+string mode
+string clock_domain
+string clock_epoch
+string map_id
+string map_revision
+string proposal_id
+bool confirm_write
+---
+bool success
+string error
+string predicate
+string acoustic_class
+string zone
+int64 expires_context_ns

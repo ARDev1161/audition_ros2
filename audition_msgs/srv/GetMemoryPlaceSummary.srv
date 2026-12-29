@@ -1,0 +1,9 @@
+# Distinct retained event records in the configured context, not exposure.
+string class_label
+---
+bool success
+string error
+MemoryPlaceCount[] places
+uint64 events_total
+uint64 observer_unassigned
+uint64 source_unassigned

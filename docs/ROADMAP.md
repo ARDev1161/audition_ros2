@@ -182,6 +182,8 @@ Gate:
 
 ### M6 — Acoustic memory and application reasoning (P2/P3)
 
+Owner-approved detailed plan (2026-11-27): [architecture](M6_ARCHITECTURE.md), [ADR](M6_ADR.md), [implementation roadmap](M6_ROADMAP.md), [status](M6_STATUS.md). Development branch: `feat/m6-acoustic-memory`. M6 runtime implementation not started at approval.
+
 Deliver: persistent provenance-aware event map and room-level summaries, anomaly/change analysis, source revisit, optional PlanSys2 predicate bridge and limited OpenRMF fleet events.
 
 Gate:

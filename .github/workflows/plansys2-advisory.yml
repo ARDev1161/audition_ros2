@@ -1,0 +1,60 @@
+name: Optional M6 PlanSys2 advisory
+on:
+  pull_request:
+    paths:
+      - 'optional/audition_plansys2/**'
+      - 'audition_memory/**'
+      - 'audition_msgs/**'
+      - '.github/workflows/plansys2-advisory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: plansys2-advisory-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lease-policy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s optional/audition_plansys2/test -p 'test_*.py' -v
+  actual-humble:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install exact PlanSys2 release and ROS build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            python3-colcon-common-extensions python3-pytest python3-yaml \
+            ros-humble-ament-cmake-pytest ros-humble-rosidl-default-generators \
+            ros-humble-tf2-ros-py ros-humble-rosgraph-msgs \
+            ros-humble-plansys2-bringup=4.0.0-1jammy.20261116.192229 \
+            ros-humble-plansys2-domain-expert=4.0.0-1jammy.20261110.103321 \
+            ros-humble-plansys2-problem-expert=4.0.0-1jammy.20261110.110350 \
+            ros-humble-plansys2-msgs=4.0.0-1jammy.20261105.200948
+      - name: Verify base discovery excludes adapter; build optional workspace
+        shell: bash
+        run: |
+          set -eo pipefail
+          source /opt/ros/humble/setup.bash
+          if colcon list | grep -q '^audition_plansys2[[:space:]]'; then exit 1; fi
+          mkdir -p /tmp/advisory_ws/src
+          cp -a audition_msgs audition_memory optional/audition_plansys2 /tmp/advisory_ws/src/
+          rm /tmp/advisory_ws/src/audition_plansys2/COLCON_IGNORE
+          cd /tmp/advisory_ws
+          colcon build --event-handlers console_direct+ --packages-up-to audition_plansys2 audition_memory
+          source install/setup.bash
+          colcon test --packages-select audition_plansys2 audition_memory --event-handlers console_direct+
+          colcon test-result --verbose
+      - name: Real memory and PlanSys2 DDS graph
+        shell: bash
+        run: |
+          set -eo pipefail
+          source /opt/ros/humble/setup.bash
+          source /tmp/advisory_ws/install/setup.bash
+          export ROS_DOMAIN_ID=118
+          python3 optional/audition_plansys2/test/smoke_plansys2.py

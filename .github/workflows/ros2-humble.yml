@@ -105,6 +105,7 @@ jobs:
             ros-humble-diagnostic-msgs \
             ros-humble-visualization-msgs \
             ros-humble-tf2-ros \
+            ros-humble-tf2-ros-py \
             ros-humble-rclpy \
             ros-humble-action-msgs \
             ros-humble-rclcpp \
@@ -704,6 +705,42 @@ jobs:
             cat /tmp/audition_m2_launch.log
             exit 1
           fi
+
+      - name: M6 canonical metadata persistence and process-restart ROS graph
+        shell: bash
+        run: |
+          set -eo pipefail
+          export ROS_DOMAIN_ID=130
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          ros2 launch audition_bringup m2_wav_pipeline.launch.py \
+            wav_path:=/tmp/audition_ci.wav loop:=true \
+            > /tmp/audition_m6_scene.log 2>&1 &
+          launch_pid=$!
+          trap 'kill "$launch_pid" 2>/dev/null || true' EXIT
+          if ! python3 audition_tests/smoke_m6_memory.py; then
+            cat /tmp/audition_m6_scene.log
+            exit 1
+          fi
+
+      - name: M6.2 spatial memory and M6.4 revisit advisory ROS graph
+        shell: bash
+        run: |
+          set -eo pipefail
+          export ROS_DOMAIN_ID=131
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          python3 audition_tests/smoke_m6_spatial.py
+
+      - name: M6.3 bounded acoustic pattern query ROS graph
+        shell: bash
+        run: |
+          set -eo pipefail
+          export ROS_DOMAIN_ID=132
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          python3 audition_tests/smoke_m6_patterns.py
+
 
       - name: Smoke no-ODAS mono semantic route over ROS graph
         shell: bash

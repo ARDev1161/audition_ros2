@@ -15,6 +15,14 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SemanticProgress.msg"
   "msg/SoundClassification.msg"
   "msg/AcousticEvent.msg"
+  "msg/CanonicalAcousticEvent.msg"
+  "msg/MemoryEvent.msg"
+  "msg/MemoryLocation.msg"
+  "msg/MemorySpatialEvidence.msg"
+  "msg/MemoryPlaceCount.msg"
+  "msg/MemoryExposureInterval.msg"
+  "msg/MemoryWindowStats.msg"
+  "msg/MemoryRevisitProposal.msg"
   "msg/AcousticScene.msg"
   "msg/AttentionTarget.msg"
   "msg/CameraAimProposal.msg"
@@ -42,6 +50,12 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/ReloadSemanticWorkers.srv"
   "srv/ReloadPipeline.srv"
   "srv/GetPipelineStatus.srv"
+  "srv/QueryMemoryEvents.srv"
+  "srv/GetMemoryStatus.srv"
+  "srv/GetMemoryPlaceSummary.srv"
+  "srv/GetMemoryPatterns.srv"
+  "srv/GetMemoryRevisitProposals.srv"
+  "srv/AcceptMemoryRevisitProposal.srv"
   DEPENDENCIES std_msgs geometry_msgs builtin_interfaces
 )
 ament_export_dependencies(rosidl_default_runtime)

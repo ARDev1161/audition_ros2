@@ -56,6 +56,8 @@ AcousticSceneNode::AcousticSceneNode(const rclcpp::NodeOptions & options)
     [this](const audition_msgs::msg::SoundClassification & msg) { onClassification(msg); });
   event_pub_ = create_publisher<audition_msgs::msg::AcousticEvent>(
     "events", rclcpp::QoS(20).reliable());
+  canonical_event_pub_ = create_publisher<audition_msgs::msg::CanonicalAcousticEvent>(
+    "canonical_events", rclcpp::QoS(20).reliable());
   class_pub_ = create_publisher<audition_msgs::msg::SoundClassification>(
     "classifications", rclcpp::QoS(20).reliable());
   source_sub_ = create_subscription<audition_msgs::msg::AcousticSourceArray>(
@@ -67,6 +69,15 @@ AcousticSceneNode::AcousticSceneNode(const rclcpp::NodeOptions & options)
     "scene", rclcpp::QoS(10).reliable());
   timer_ = create_wall_timer(std::chrono::milliseconds(100),
     [this]() { onTimer(); });
+}
+
+void AcousticSceneNode::publishEvent(const audition_msgs::msg::AcousticEvent & event) {
+  audition_msgs::msg::CanonicalAcousticEvent envelope;
+  envelope.scene_session_id = scene_session_id_;
+  envelope.sequence_number = ++event_sequence_;
+  envelope.event = event;
+  event_pub_->publish(event);
+  canonical_event_pub_->publish(envelope);
 }
 
 void AcousticSceneNode::publish(SourceLifecycle::Update update) {
@@ -84,7 +95,7 @@ void AcousticSceneNode::publish(SourceLifecycle::Update update) {
     cancelled.header.stamp = update.scene.header.stamp;
     cancelled.termination_reason = active.source_generation == update.scene.generation
       ? "source_ended" : "spatial_stream_reset";
-    if (event_ledger_->apply(cancelled)) event_pub_->publish(std::move(cancelled));
+    if (event_ledger_->apply(cancelled)) publishEvent(cancelled);
   }
   update.scene.active_events = event_ledger_->active();
   // /scene contains only ACTIVE and LOST sources; /sources additionally
@@ -111,10 +122,11 @@ void AcousticSceneNode::onSources(
         cancelled.transition = audition_msgs::msg::AcousticEvent::CANCELLED;
         cancelled.termination_reason = "spatial_process_restart";
         cancelled.header.stamp = msg.header.stamp;
-        event_pub_->publish(cancelled);
+        publishEvent(cancelled);
       }
       event_ledger_->clear();
       scene_session_id_ = makeSceneSessionId();
+      event_sequence_ = 0;
     }
     stream_generation_ = msg.generation;
     have_stream_ = true;
@@ -139,7 +151,7 @@ void AcousticSceneNode::onEvent(const audition_msgs::msg::AcousticEvent & msg) {
       msg.header.frame_id != frame_id_ ||
       !lifecycle_->isLive(msg.source_id, msg.source_generation) ||
       !event_ledger_->apply(msg)) return;
-  event_pub_->publish(msg);
+  publishEvent(msg);
   // Reconstruct the current scene after event transition. Publishing this
   // snapshot must not update source observation freshness/TTL.
   std_msgs::msg::Header header;

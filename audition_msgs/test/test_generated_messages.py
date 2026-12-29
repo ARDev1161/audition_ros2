@@ -397,3 +397,21 @@ def test_m4_radar_audio_candidates_are_diagnostic_and_serializable():
     assert restored.candidates[0].temporally_correlated
     assert restored.candidates[0].radar_range_along_audio_ray_m == pytest.approx(3.2)
     assert not hasattr(restored.candidates[0], "localized_position")
+
+
+def test_m6_revisit_advisory_roundtrip():
+    from audition_msgs.msg import MemoryRevisitProposal, MemoryLocation
+    from audition_msgs.srv import GetMemoryRevisitProposals, AcceptMemoryRevisitProposal
+    p=MemoryRevisitProposal(proposal_id="a"*32,robot_id="robot",map_id="map",
+                            map_revision="r1",evidence_ids=[1,2],ttl_ms=1000,
+                            issued_context_ns=10,expires_context_ns=1000000010)
+    p.location.kind=MemoryLocation.OBSERVER
+    p.location.available=True
+    p.location.header.frame_id="map"
+    p.location.position_or_direction.x=1.
+    p.reason="heard_at_observer_pose"
+    restored=deserialize_message(serialize_message(p),MemoryRevisitProposal)
+    assert restored==p
+    assert GetMemoryRevisitProposals.Request.OBSERVER==MemoryLocation.OBSERVER
+    assert GetMemoryRevisitProposals.Request.SOURCE==MemoryLocation.SOURCE
+    assert not AcceptMemoryRevisitProposal.Response().success

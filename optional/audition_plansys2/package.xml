@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>audition_plansys2</name>
+  <version>0.1.0</version>
+  <description>Optional PlanSys2 historical acoustic advisory lease adapter.</description>
+  <maintainer email="ardev1161@users.noreply.github.com">ARDev1161</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>rosidl_default_generators</buildtool_depend>
+  <depend>audition_msgs</depend>
+  <depend>plansys2_msgs</depend>
+  <depend>rclpy</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>std_srvs</depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>rosidl_default_runtime</exec_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <member_of_group>rosidl_interface_packages</member_of_group>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

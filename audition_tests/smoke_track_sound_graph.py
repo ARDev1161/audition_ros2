@@ -107,8 +107,12 @@ def main():
 
         # A new goal cannot replay the last observation, even if republished.
         feedback.clear()
+        # This observation is deliberately held until AFTER the new goal
+        # accepts. Its stamp is recent but predates goal admission.
+        delayed_pre_goal = target()
         second = start("tracked", 450)
         assert second.accepted
+        publish_live(delayed_pre_goal)
         publish(fresh)
         publish(target(stamp_override=101))
         empty = await_future(node, second.get_result_async(), 5)

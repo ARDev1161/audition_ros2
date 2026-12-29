@@ -1,0 +1,16 @@
+---
+uint64 accepted
+uint64 rejected
+uint64 duplicate
+uint64 capacity
+uint64 dropped
+uint64 write_errors
+uint64 pruned
+uint32 queue_depth
+uint64 database_bytes
+string last_error
+uint32 pending_tf
+uint64 spatial_accepted
+uint64 spatial_rejected
+uint64 spatial_duplicate
+bool epoch_invalid
