@@ -1,0 +1,6 @@
+(define (problem acoustic_demo_fixture)
+  (:domain acoustic_demo)
+  (:objects speech - acoustic_class kitchen office lobby - zone)
+  (:init (unrelated lobby) (heard_sound_at speech office))
+  (:goal (unrelated lobby))
+)

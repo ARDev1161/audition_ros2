@@ -136,3 +136,23 @@ the reset, with unique source filters per case. Preserve all numerical
 thresholds, negative result assertions and the arrival-clock contract;
 no production behavior change. All 31 LookAtSound policy tests pass
 locally with ROS message stand-ins; real graph recheck pending.
+
+2026-12-29: M6.4 full software gate PASS at
+e49aeb0a056bd24b68ae9672a26b95593cab7405. Actual PR Humble
+52513762738 (job 162465693045) and independent push 52513754483
+(job 162465664990) both logged 684 tests, zero errors/failures/skips,
+and PASS strict ROS replay/bounded confirmation/generation reset,
+TrackSound, M6.2, M6.3 and M6.4. Native ODAS/YAMNet/speech runs
+52513762736/52513762717/52513762730 all green. The synchronized
+LookAtSound fixture changes preserve production thresholds.
+
+M6.5 optional adapter implemented, local policy/SQLite contract PASS
+(15 tests; 28 memory regression tests), actual Humble PlanSys2 CI
+pending. Separate ignored-by-default package with explicit typed apply
+service and diagnostic status, historical observer-only fact,
+typed domain and instance checks, bounded durable intent/leases,
+explicit ownership convention, dual-clock expiry, timeout tombstones,
+restart retraction and preexisting-fact preservation. No direct
+goal/actuation or inferred current source. See M6_PLANSYS2.md.
+The actual graph fixture uses the official pinned PlanSys2 4.0.0
+Humble packages plus real memory TF/DDS; no hardware claim.

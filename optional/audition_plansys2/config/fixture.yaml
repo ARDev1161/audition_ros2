@@ -1,0 +1,20 @@
+context:
+  robot_id: robot
+  instance: /audition
+  mode: replay
+  clock_domain: simulation
+  clock_epoch: e1
+  map_id: office
+  map_revision: r1
+map_frame: map
+planner_domain: acoustic_demo
+planner_namespace: /planner
+classes:
+  - label: Speech
+    taxonomy: fixture
+    model: fixture
+    symbol: speech
+zones:
+  kitchen: kitchen
+  office: office
+lease_ms: 10000

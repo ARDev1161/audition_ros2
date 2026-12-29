@@ -1,7 +1,7 @@
 # M6 detailed implementation roadmap
 
 Approved architecture: [M6_ARCHITECTURE.md](M6_ARCHITECTURE.md); [M6_ADR.md](M6_ADR.md).
-Branch: feat/m6-acoustic-memory; initial baseline 752c0de. Status: M6.1–M6.3 SOFTWARE PASS; M6.4 IN PROGRESS.
+Branch: feat/m6-acoustic-memory; initial baseline 752c0de. Status: M6.1–M6.4 SOFTWARE PASS; M6.5 IN PROGRESS.
 Goal: usable persistent acoustic memory, spatial summaries and advisory reasoning. M6 does not reopen M0–M5 or require the acoustic simulator. Work in order; optional adapters do not block the core.
 
 | ID | Priority | Functional increment and exit criteria | Status |
@@ -9,8 +9,8 @@ Goal: usable persistent acoustic memory, spatial summaries and advisory reasonin
 | M6.1 | P0 | Canonical session-tagged event stream (additive), audition_memory package, SQLite store with migrations and bounded writer, ingestion, lifecycle/dedup, typed paginated search and status, opt-in launch. Demonstrate events written, reopened and queried across process restart; duplicate/reorder/restart handling and bounded queues. | SOFTWARE PASS (Humble CI 52481494995) |
 | M6.2 | P0 | Exact-time TF2 observer pose, optional bearing and verified metric enrichment with provenance; map ID/revision partitioning; configurable zone polygons, spatial query and room summaries. Demonstrate same event with/without pose, different map revisions, heard-in vs source-in; diagnostics cannot become verified positions. | SOFTWARE PASS (Humble CI 52491360462) |
 | M6.3 | P1 | Distinct-event counts/durations, exposure-aware baseline when available, configurable comparison windows, minimum evidence and change advisory with evidence IDs. Demonstrate recurrent event and meaningful change on deterministic history; insufficient/incompatible data stays unknown. | SOFTWARE PASS (Humble CI 52510545018) |
-| M6.4 | P1 | Expiring revisit advisory with evidence/location kind, bounded ranking and dedup; operator query/acceptance boundary. Demonstrate querying a proposal from recorded history; no direct motion; old map/expired candidates rejected. | IN PROGRESS |
-| M6.5 | P1 | Separate optional PlanSys2 adapter, allow-listed domain facts, expiry/retraction and reconciliation, sample domain/config and runnable example. Check domain signatures and actual supported Humble interface; core builds without PlanSys2. Demonstrate add/retract in optional integration CI or clearly report unavailable dependency. | TODO |
+| M6.4 | P1 | Expiring revisit advisory with evidence/location kind, bounded ranking and dedup; operator query/acceptance boundary. Demonstrate querying a proposal from recorded history; no direct motion; old map/expired candidates rejected. | SOFTWARE PASS (Humble CI 52513762738, 52513754483) |
+| M6.5 | P1 | Separate optional PlanSys2 adapter, allow-listed domain facts, expiry/retraction and reconciliation, sample domain/config and runnable example. Check domain signatures and actual supported Humble interface; core builds without PlanSys2. Demonstrate add/retract in optional integration CI or clearly report unavailable dependency. | IN PROGRESS |
 | M6.6 | P2 optional | Export and limited OpenRMF adapter if usable and justified; bounded history export with metadata-only defaults. Separate from core; no requirement for initial M6 acceptance. | TODO |
 
 ## First vertical slice (M6.1)
