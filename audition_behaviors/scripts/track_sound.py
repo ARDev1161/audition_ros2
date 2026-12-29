@@ -36,10 +36,10 @@ def valid_bearing(msg, frame):
             and abs(math.sqrt(v.x*v.x + v.y*v.y + v.z*v.z) - 1.0) <= 0.01)
 
 
-def fresh_observation(msg, now_ns, maximum_age_ns):
+def fresh_observation(msg, now_ns, maximum_age_ns, minimum_stamp_ns=0):
     """Validate the observation clock, not only local DDS arrival time."""
     stamp_ns = msg.header.stamp.sec * 1000000000 + msg.header.stamp.nanosec
-    return (now_ns > 0 and stamp_ns > 0 and stamp_ns <= now_ns
+    return (now_ns > 0 and stamp_ns > minimum_stamp_ns and stamp_ns <= now_ns
             and now_ns - stamp_ns <= maximum_age_ns)
 
 
@@ -131,7 +131,13 @@ class TrackSoundServer(Node):
             if (self.reserved or not 1 <= request.timeout_ms <= self.max_timeout
                     or (request.source_id and not valid_identity(request.source_id))):
                 return GoalResponse.REJECT
+            # Fence sensor time as well as ingress order: a DDS callback can
+            # be scheduled after this goal even for a pre-goal observation.
+            start_ros_ns = self.get_clock().now().nanoseconds
+            if start_ros_ns <= 0:
+                return GoalResponse.REJECT
             self.reserved = True
+            self.start_ros_ns = start_ros_ns
             self.start_sequence = self.sequence
             self.start_time = time.monotonic()
             self.start_retirement_sequence = self.retirement_sequence
@@ -144,6 +150,8 @@ class TrackSoundServer(Node):
         result = TrackSound.Result()
         with self.lock:
             start = self.start_time
+            minimum_stamp_ns = self.start_ros_ns
+            last_ros_ns = minimum_stamp_ns
             last_sequence = self.start_sequence
             retirement_sequence = self.start_retirement_sequence
             active_identity = None
@@ -154,25 +162,33 @@ class TrackSoundServer(Node):
                     result.reason = 'canceled'
                     goal.canceled()
                     return result
-                now = time.monotonic()
+                # Snapshot data and both clocks under the ingress lock. In
+                # particular, a newer callback cannot leave arrival > now.
+                with self.lock:
+                    target = self.latest
+                    seq = self.sequence
+                    arrival = self.arrival
+                    retired = self.retired
+                    current_retirement_sequence = self.retirement_sequence
+                    now = time.monotonic()
+                    ros_now_ns = self.get_clock().now().nanoseconds
+                if ros_now_ns < last_ros_ns:
+                    result.reason = 'clock_reset'
+                    goal.abort()
+                    return result
+                last_ros_ns = ros_now_ns
+                retirement_changed = current_retirement_sequence != retirement_sequence
                 if now >= deadline:
                     # A successful window requires the SAME source still to be
-                    # live at completion. Otherwise a silent expiry, retirement
-                    # or DDS identity handoff could masquerade as tracking.
-                    with self.lock:
-                        current = self.latest
-                        arrival = self.arrival
-                        retirement_unchanged = (
-                            self.retirement_sequence == retirement_sequence)
+                    # live at completion, with actual post-admission evidence.
                     live = (
-                        active_identity is not None and current is not None
-                        and retirement_unchanged
-                        and (current.scene_generation, current.source_id,
-                             current.source_generation) == active_identity
+                        active_identity is not None and target is not None
+                        and not retirement_changed
+                        and (target.scene_generation, target.source_id,
+                             target.source_generation) == active_identity
                         and now >= arrival and now - arrival <= self.max_age
-                        and fresh_observation(
-                            current, self.get_clock().now().nanoseconds,
-                            self.max_age_ns))
+                        and fresh_observation(target, ros_now_ns, self.max_age_ns,
+                                              minimum_stamp_ns))
                     result.tracked = result.updates > 0 and live
                     result.reason = (
                         'tracking_window_complete' if result.tracked
@@ -180,13 +196,6 @@ class TrackSoundServer(Node):
                         else 'no_fresh_bearing')
                     goal.succeed() if result.tracked else goal.abort()
                     return result
-                with self.lock:
-                    target = self.latest
-                    seq = self.sequence
-                    arrival = self.arrival
-                    retired = self.retired
-                    current_retirement_sequence = self.retirement_sequence
-                    retirement_changed = current_retirement_sequence != retirement_sequence
                 # A source retirement is a hard advisory boundary, not a
                 # successful tracking window. Never keep reporting a previously
                 # tracked source after an explicit invalidation.
@@ -206,15 +215,15 @@ class TrackSoundServer(Node):
                 # exceeded the configured freshness window.
                 if (active_identity is not None and
                         (target is None or now < arrival or now - arrival > self.max_age
-                         or not fresh_observation(target, self.get_clock().now().nanoseconds,
-                                                  self.max_age_ns))):
+                         or not fresh_observation(target, ros_now_ns, self.max_age_ns,
+                                                  minimum_stamp_ns))):
                     result.reason = 'source_expired'
                     goal.abort()
                     return result
                 if (target is not None and seq > last_sequence
                         and now >= arrival and now - arrival <= self.max_age
-                        and fresh_observation(target, self.get_clock().now().nanoseconds,
-                                              self.max_age_ns)
+                        and fresh_observation(target, ros_now_ns, self.max_age_ns,
+                                              minimum_stamp_ns)
                         and (not goal.request.source_id or target.source_id == goal.request.source_id)):
                     identity = (target.scene_generation, target.source_id,
                                 target.source_generation)

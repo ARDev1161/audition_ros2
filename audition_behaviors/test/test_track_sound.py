@@ -4,8 +4,10 @@ import importlib.util
 import pathlib
 import threading
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 from audition_msgs.msg import AttentionTarget
+from audition_msgs.action import TrackSound
 
 path = pathlib.Path(__file__).resolve().parents[1] / 'scripts' / 'track_sound.py'
 spec = importlib.util.spec_from_file_location('track_sound', path)
@@ -37,6 +39,9 @@ class Policy(unittest.TestCase):
             arrival = 0.0
             retirement_sequence = 0
             max_age_ns = 500000000
+            max_age = 0.5
+            max_timeout = 30000
+            reserved = False
 
             def get_clock(self):
                 return SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=self.now_ns))
@@ -115,6 +120,94 @@ class Policy(unittest.TestCase):
         self.assertFalse(module.admit(target(10), target(11, generation=0), 'base_link', 'a'))
         self.assertFalse(module.admit(None, target(11, source='b'), 'base_link', 'a'))
         self.assertTrue(module.admit(target(10), target(11), 'base_link', 'a'))
+
+
+    def execute_goal_with_delayed_observation(self, observation_ns, admission_ns,
+                                              rollback_after_feedback=False):
+        """Drive the real callbacks with controlled clocks, no DDS timing race."""
+        state = self.state
+        state.now_ns = admission_ns
+        steady = [100.0]
+        request = TrackSound.Goal()
+        request.source_id = 'a'
+        request.timeout_ms = 150
+
+        class Goal:
+            is_cancel_requested = False
+
+            def __init__(self):
+                self.request = request
+                self.feedback = []
+                self.terminal = None
+
+            def publish_feedback(self, feedback):
+                self.feedback.append(feedback)
+
+            def succeed(self):
+                self.terminal = 'succeeded'
+
+            def abort(self):
+                self.terminal = 'aborted'
+
+        goal = Goal()
+
+        def advance(seconds):
+            steady[0] += seconds
+            if rollback_after_feedback and goal.feedback:
+                state.now_ns = admission_ns - 1
+            else:
+                state.now_ns += round(seconds * 1000000000)
+
+        clock = SimpleNamespace(monotonic=lambda: steady[0], sleep=advance)
+        with patch.object(module, 'time', clock), patch.object(module.rclpy, 'ok', return_value=True):
+            self.assertEqual(module.TrackSoundServer.on_goal(state, request), module.GoalResponse.ACCEPT)
+            # The target is genuinely observed before/after admission, but is
+            # always delivered AFTER on_goal. DDS arrival sequence alone
+            # cannot tell which side of the goal boundary it belongs to.
+            state.now_ns = admission_ns + 10000000
+            msg = target(observation_ns // 1000000000)
+            msg.header.stamp.nanosec = observation_ns % 1000000000
+            module.TrackSoundServer.on_target(state, msg)
+            self.assertEqual(state.sequence, 1)
+            result = module.TrackSoundServer.execute(state, goal)
+        self.assertFalse(state.reserved)
+        return result, goal
+
+    def test_pre_goal_observation_delivered_after_admission_never_tracks(self):
+        result, goal = self.execute_goal_with_delayed_observation(10100000000, 10200000000)
+        self.assertEqual(goal.terminal, 'aborted')
+        self.assertEqual(result.reason, 'no_fresh_bearing')
+        self.assertFalse(result.tracked)
+        self.assertEqual(result.updates, 0)
+        self.assertEqual(goal.feedback, [])
+
+    def test_equal_goal_stamp_does_not_establish_fresh_evidence(self):
+        result, goal = self.execute_goal_with_delayed_observation(10200000000, 10200000000)
+        self.assertEqual(goal.terminal, 'aborted')
+        self.assertEqual(result.updates, 0)
+        self.assertEqual(goal.feedback, [])
+
+    def test_post_goal_observation_is_accepted(self):
+        result, goal = self.execute_goal_with_delayed_observation(10200000001, 10200000000)
+        self.assertEqual(goal.terminal, 'succeeded')
+        self.assertTrue(result.tracked)
+        self.assertEqual(result.updates, 1)
+        self.assertEqual(len(goal.feedback), 1)
+
+    def test_observed_clock_rollback_aborts_active_goal(self):
+        result, goal = self.execute_goal_with_delayed_observation(
+            10200000001, 10200000000, rollback_after_feedback=True)
+        self.assertEqual(goal.terminal, 'aborted')
+        self.assertFalse(result.tracked)
+        self.assertEqual(result.reason, 'clock_reset')
+        self.assertEqual(result.updates, 1)
+
+    def test_uninitialized_ros_clock_rejects_goal(self):
+        self.state.now_ns = 0
+        request = TrackSound.Goal()
+        request.timeout_ms = 150
+        self.assertEqual(module.TrackSoundServer.on_goal(self.state, request), module.GoalResponse.REJECT)
+        self.assertFalse(self.state.reserved)
 
 
 if __name__ == '__main__':

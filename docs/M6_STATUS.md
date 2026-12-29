@@ -66,3 +66,27 @@ change, automatic source/motion/PDDL facts or statistical confidence
 claim. 19/19 standalone memory tests, including eight new pattern
 tests; 263/263 independent M4 regression tests. Actual DDS/query smoke wired in Humble workflow, not locally
 run because ROS is unavailable. See M6_MEMORY_USAGE.md.
+
+
+2026-12-29: M6.3 pattern query verified in same-commit push Humble CI
+52501263482 (9cb62142211fcfb49d9470880108f04c1f7e80a9, job 162423518595):
+667 tests, zero errors/failures/skips, actual DDS M6.3 smoke PASS including
+distinct events, clipped durations, exposure normalization and incompatible
+contexts/models. Native ODAS/YAMNet/speech integrations also passed.
+However PR Humble CI 52501270576, job 162423543155, failed on the prior
+M3 TrackSound graph's stale replay assertion (unexpected SUCCEEDED).
+This blocks the full PR gate, not the verified M6.3 functionality.
+
+Deterministic reproduction in TrackSound callback logic: a recent pre-goal
+observation delivered after goal admission advances the ingress sequence
+and incorrectly succeeds within the freshness window. A same-stamp
+observation also incorrectly succeeds. Fence the ROS observation timestamp
+strictly after goal admission as well as the sequence; take a coherent
+state/clock snapshot and fail closed on uninitialized or observed backwards
+ROS time. Before the fix both replay tests failed (unexpected SUCCEEDED);
+afterward all 11 policy tests passed locally with ROS message/action
+container stand-ins and controlled clocks, plus 19 standalone memory
+tests and 263 independent M4 tests. The real DDS smoke now includes a
+recent pre-goal observation deliberately published after acceptance.
+Actual generated ROS messages and DDS acceptance still require Humble CI;
+do not mark the PR gate green until verified. No HIL.
