@@ -174,10 +174,10 @@ class AdvisoryNode(RosNode):
         if self.get_parameter("use_sim_time").value!=(config.context.clock_domain=="simulation"):
             raise ValueError("adapter clock must match memory context")
         self._operations=MutuallyExclusiveCallbackGroup()
-        self._clients=ReentrantCallbackGroup()
+        self._rpc_callback_group=ReentrantCallbackGroup()
         self._journal=Journal(db,config.binding)
         try:
-            gateway=Gateway(self,config,self._clients)
+            gateway=Gateway(self,config,self._rpc_callback_group)
             self._bridge=Bridge(config,self._journal,gateway,
                         lambda:(self.get_clock().now().nanoseconds,time.monotonic_ns()),enabled=enable)
             self.create_service(ApplyMemoryRevisitFact,"memory_plansys2/apply",self._on_apply,

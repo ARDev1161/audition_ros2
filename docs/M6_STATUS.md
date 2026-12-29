@@ -156,3 +156,11 @@ restart retraction and preexisting-fact preservation. No direct
 goal/actuation or inferred current source. See M6_PLANSYS2.md.
 The actual graph fixture uses the official pinned PlanSys2 4.0.0
 Humble packages plus real memory TF/DDS; no hardware claim.
+
+2026-12-29: optional CI 52518436436 (job 162481458745) installed
+exact PlanSys2 packages, confirmed base excludes adapter, built both
+packages and reported 48 tests, zero errors/failures/skips. Real DDS
+startup failed because the adapter's `_clients` attribute shadowed
+rclpy.Node's internal client list; actual traceback from create_client
+confirmed this. Rename the adapter callback-group field only; the
+existing untouched graph test remains the acceptance regression.
