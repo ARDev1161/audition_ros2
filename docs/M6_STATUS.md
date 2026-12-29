@@ -21,3 +21,10 @@ Added Humble CI actual canonical C++ scene -> DDS -> memory query/restart
 smoke; not run locally (no ROS installed). CI must pass before M6.1 Software
 PASS. No physical calibration/HIL, localization, speech retention or planning
 facts. See M6_MEMORY_USAGE.md. Next gate: actual Humble graph and CI.
+
+Humble CI run 52473037584 (commit bd3ed4e): all prior graph smoke tests
+passed, and the new M6 smoke exposed a startup AttributeError: the memory
+partition attribute shadowed the read-only rclpy.Node.context property.
+Use a distinct _memory_context attribute; leave the ROS lifecycle context
+untouched. Existing real-graph smoke remains the regression gate; the
+re-run is pending.

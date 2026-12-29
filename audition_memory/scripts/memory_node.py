@@ -74,11 +74,12 @@ class MemoryNode(Node):
         if not path or not Path(path).is_absolute():
             raise ValueError("database_path must be an explicit absolute path")
         self.path=Path(path)
-        self.context=Context(param("robot_id",""),self.get_namespace(),param("mode",""),
+        # rclpy.Node.context is the read-only DDS context, not our history partition.
+        self._memory_context=Context(param("robot_id",""),self.get_namespace(),param("mode",""),
                              param("clock_domain",""),param("clock_epoch",""),
                              param("map_id",""),param("map_revision",""))
-        self.context.key()
-        if self.get_parameter("use_sim_time").value and self.context.clock_domain!="simulation":
+        self._memory_context.key()
+        if self.get_parameter("use_sim_time").value and self._memory_context.clock_domain!="simulation":
             raise ValueError("use_sim_time requires explicit simulation clock context")
         # Node parameters are startup-only: prevent context and retention changes
         # from taking effect partially while the writer is live.
@@ -89,7 +90,7 @@ class MemoryNode(Node):
         limits=dict(queue_depth=param("queue_depth",128),max_rows=param("max_rows",10000),
                     max_sessions=param("max_sessions",2048),max_age_s=param("max_age_s",2592000),
                     quota_bytes=param("quota_bytes",67108864))
-        self.writer=Writer(self.path,self.context,**limits)
+        self.writer=Writer(self.path,self._memory_context,**limits)
         self.add_on_set_parameters_callback(
             lambda params: SetParametersResult(successful=not any(p.name in self._fixed for p in params),
             reason="memory context and limits are startup-only"))
@@ -103,10 +104,10 @@ class MemoryNode(Node):
 
     def on_query(self,request,response):
         try:
-            rows=query_records(self.path,self.context,after_id=request.after_row_id,
+            rows=query_records(self.path,self._memory_context,after_id=request.after_row_id,
                                limit=request.limit,session=request.scene_session_id,
                                class_label=request.class_label)
-            response.records=[encode(row,self.context) for row in rows]
+            response.records=[encode(row,self._memory_context) for row in rows]
             response.next_after_row_id=rows[-1].row_id if rows else request.after_row_id
             response.success=True
         except (ValueError,sqlite3.Error,OSError) as exc:
