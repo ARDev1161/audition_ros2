@@ -787,6 +787,61 @@ class FreshnessTest(unittest.TestCase):
         self.assertIsNotNone(deliver(14, 11.0))
         self.assertEqual(server.goal_evidence_count, 3)
 
+
+    def test_cadence_uses_received_time_not_publisher_schedule(self):
+        import threading
+
+        class Server:
+            lock = threading.Lock()
+            frame = "base_link"
+            max_azimuth = 0.0
+            max_elevation = 0.0
+            max_age = 0.5
+            confirmation_angle = 0.0
+            confirmation_gap = 0.75
+            confirmation_window = 0.9
+            confirmation_spacing = 0.18
+            confirmations = 3
+            latest = None
+            last_stamp = None
+            revoked_stamp = None
+            sequence = 0
+            arrival = 0.0
+            goal_start_sequence = 0
+            goal_stamp = None
+            goal_deadline = 100.0
+            goal_evidence = None
+            goal_evidence_count = 0
+            goal_evidence_sequence = 0
+            goal_evidence_arrival = None
+            goal_evidence_start_arrival = None
+            evaluate_candidate_locked = module.LookAtSoundServer.evaluate_candidate_locked
+
+        def evaluate(arrivals):
+            server = Server()
+            outcomes = []
+            for stamp,arrival in enumerate(arrivals,100):
+                msg = AttentionTarget()
+                msg.valid = True
+                msg.source_id = "voice-a"
+                msg.header.frame_id = "base_link"
+                msg.header.stamp.sec = stamp
+                msg.direction_unit.x = 1.0
+                with patch.object(module.time, "monotonic", return_value=arrival):
+                    module.LookAtSoundServer.on_target(server,msg)
+                with server.lock:
+                    outcomes.append(server.evaluate_candidate_locked(arrival+0.01, "voice-a"))
+            return outcomes,server
+        # Same sender schedule (10.0,10.65,11.3), distinct stamps. If
+        # callback 1 is late, actual arrivals can span only .85 seconds.
+        outcomes,server=evaluate((10.45,10.65,11.3))
+        self.assertIsNotNone(outcomes[-1])
+        self.assertEqual(server.goal_evidence_count,3)
+        # Under a confirmed arrival schedule the same window must reset.
+        outcomes,server=evaluate((10.0,10.60,11.20))
+        self.assertIsNone(outcomes[-1])
+        self.assertEqual(server.goal_evidence_count,1)
+
     def test_minimum_confirmation_spacing_rejects_bursts(self):
         import threading
 

@@ -111,3 +111,28 @@ passed (28 memory tests overall); 263 independent M4 regressions pass.
 Extended actual Humble spatial graph with old-map/epoch/restart,
 observer vs source, bearing rejection, one-shot and expiry checks;
 actual M6.4 Humble CI pending. Hardware/field/HIL remain NOT RUN.
+
+2026-12-29: M6.4 actual PR Humble 52512184165 (commit
+b3a4b18d6b4cbba4517f3d8e0841847cbef03dc6, job 162460433114)
+passed 683 tests (zero errors/failures/skips) and explicitly reported
+M6.4 retained evidence, observer/source distinction, one-shot
+acknowledgement, expiry, map/epoch fence and restart PASS. Native
+ODAS/YAMNet/speech 52512184019/52512184095/52512184027 all green.
+However the independent same-commit push Humble 52512175927
+(job 162460403780) intermittently failed an existing M3 LookAtSound
+cadence smoke with "window bridged", after 683 unit tests passed.
+No M6.4 failure in the PR run.
+
+The documented cadence is based on accepted ingress arrival, not the
+sender's sleep or artificial observation timestamps. A deterministic
+policy regression confirms that a sender schedule spanning 1.30 s can
+legitimately form an arrival window of 0.85 s when the first callback
+is delayed, whereas actual measured arrivals spanning 1.20 s reset the
+run. The failing CI did not record callback arrival times; this is a
+reproduced plausible fixture failure mechanism, not a proven production
+violation. Synchronize the negative gap/window graph probes to
+goal-specific confirmation feedback, verify the second count and then
+the reset, with unique source filters per case. Preserve all numerical
+thresholds, negative result assertions and the arrival-clock contract;
+no production behavior change. All 31 LookAtSound policy tests pass
+locally with ROS message stand-ins; real graph recheck pending.
