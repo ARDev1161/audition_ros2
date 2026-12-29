@@ -10,3 +10,14 @@ M6.2–M6.6 TODO. Hardware / field acceptance NOT RUN.
 For each substantive increment append: date, delivered functionality, commit SHA, CI link/status, remaining blocker and next action. Keep this log short. Do not mark queued CI as PASS.
 
 2026-11-27: Added canonical_events envelope and publication at all three event paths, including old-session cancellation. SQLite consumer and graph test remain pending. CI not yet verified for this change.
+
+2026-12-29: M6.1 vertical slice implemented locally: explicit context-scoped
+SQLite WAL metadata store, one bounded writer queue, durable session cursor
+and event lifecycle, incomplete history marking, query and status services,
+opt-in launch, age/row/session limits and physical file budget checks.
+Eight standalone SQLite tests pass, including real lock contention/drop
+and write-error accounting, reopen, retention cursor and context isolation.
+Added Humble CI actual canonical C++ scene -> DDS -> memory query/restart
+smoke; not run locally (no ROS installed). CI must pass before M6.1 Software
+PASS. No physical calibration/HIL, localization, speech retention or planning
+facts. See M6_MEMORY_USAGE.md. Next gate: actual Humble graph and CI.

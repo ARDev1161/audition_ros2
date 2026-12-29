@@ -1,0 +1,10 @@
+# Search configured context only, page size 1..100; row IDs are stable.
+uint64 after_row_id
+uint32 limit
+string scene_session_id
+string class_label
+---
+bool success
+string error
+MemoryEvent[] records
+uint64 next_after_row_id

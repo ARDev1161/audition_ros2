@@ -1,6 +1,6 @@
 # M6 — Acoustic memory and application reasoning
 
-Status: owner-approved architecture, implementation NOT STARTED (2026-11-27).
+Status: owner-approved architecture; M6.1 local implementation, real graph acceptance pending.
 Baseline: main @ 752c0de; ROS 2 Humble, existing M0–M5 contracts. Branch: feat/m6-acoustic-memory.
 See [M6 roadmap](M6_ROADMAP.md) and [ADR](M6_ADR.md). Interface names below are proposed until implemented; do not claim field readiness.
 
