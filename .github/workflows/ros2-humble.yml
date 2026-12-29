@@ -732,6 +732,16 @@ jobs:
           source install/setup.bash
           python3 audition_tests/smoke_m6_spatial.py
 
+      - name: M6.3 bounded acoustic pattern query ROS graph
+        shell: bash
+        run: |
+          set -eo pipefail
+          export ROS_DOMAIN_ID=132
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          python3 audition_tests/smoke_m6_patterns.py
+
+
       - name: Smoke no-ODAS mono semantic route over ROS graph
         shell: bash
         run: |

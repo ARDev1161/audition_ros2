@@ -16,12 +16,13 @@ from rclpy.time import Time
 from rclpy.duration import Duration
 from tf2_ros import Buffer, TransformListener, TransformException
 from audition_msgs.msg import (CanonicalAcousticEvent, MemoryEvent, MemoryLocation,
-                               MemorySpatialEvidence, MemoryPlaceCount)
-from audition_msgs.srv import QueryMemoryEvents, GetMemoryStatus, GetMemoryPlaceSummary
+                               MemorySpatialEvidence, MemoryPlaceCount, MemoryWindowStats)
+from audition_msgs.srv import QueryMemoryEvents, GetMemoryStatus, GetMemoryPlaceSummary, GetMemoryPatterns
 
 # Source invocation and installed executable both supported, no external DB.
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from memory_store import Context, Event, Writer, Enrichment, query_records, place_summary
+from patterns import Window, analyze
 from spatial import (Places, Location, OBSERVER, BEARING, SOURCE,
                      observer_location, source_location)
 
@@ -167,6 +168,7 @@ class MemoryNode(Node):
         self.query=self.create_service(QueryMemoryEvents,"memory/query_events",self.on_query)
         self.status=self.create_service(GetMemoryStatus,"memory/status",self.on_status)
         self.summary=self.create_service(GetMemoryPlaceSummary,"memory/place_summary",self.on_summary)
+        self.patterns=self.create_service(GetMemoryPatterns,"memory/patterns",self.on_patterns)
         if self.bearing_provider or self.metric_provider:
             self.evidence_sub=self.create_subscription(MemorySpatialEvidence,"memory/spatial_evidence",self.on_evidence,qos)
         if self.spatial_enabled:
@@ -279,6 +281,51 @@ class MemoryNode(Node):
             response.events_total=total
             response.observer_unassigned=missing_observer
             response.source_unassigned=missing_source
+            response.success=True
+        except (ValueError,sqlite3.Error,OSError) as exc:
+            response.success=False;response.error=str(exc)[:512]
+        return response
+
+    def on_patterns(self,request,response):
+        try:
+            c=self._memory_context
+            if ((request.robot_id,request.instance,request.mode,request.clock_domain,
+                 request.clock_epoch,request.map_id,request.map_revision)!=
+                    (c.robot_id,c.instance,c.mode,c.clock_domain,c.epoch,c.map_id,c.map_revision)):
+                raise ValueError("pattern context mismatch")
+            def intervals(values):
+                return tuple((v.start_ns,v.end_ns) for v in values)
+            epoch_valid=self.check_epoch()
+            before=self.writer.status()
+            integrity=(epoch_valid and not self.pending and
+                       not any(before[k] for k in
+                               ("dropped","rejected","capacity","write_errors","pruned","queue_depth")))
+            result=analyze(self.path,c,label=request.class_label,taxonomy=request.taxonomy_version,
+                model=request.model_id,location_kind=request.location_kind,zone_id=request.zone_id,
+                baseline=Window(request.baseline_start_ns,request.baseline_end_ns,intervals(request.baseline_exposure)),
+                current=Window(request.current_start_ns,request.current_end_ns,intervals(request.current_exposure)),
+                exposure_provider=request.exposure_provider,min_events=request.min_events,
+                ratio_threshold=request.ratio_threshold,history_integrity=integrity)
+            def encode_stats(value):
+                return MemoryWindowStats(distinct_events=value.distinct_events,
+                    incomplete_events=value.incomplete_events,observed_duration_ns=value.observed_duration_ns,
+                    exposure_ns=value.exposure_ns,completed_starts=value.completed_starts,
+                    observed_rate_per_hour=value.observed_rate_per_hour,evidence_ids=list(value.evidence_ids),
+                    evidence_truncated=value.evidence_truncated)
+            response.baseline=encode_stats(result.baseline)
+            response.current=encode_stats(result.current)
+            # A concurrent writer change or pending ingestion prevents
+            # promoting this snapshot to even a conditional rate advisory.
+            after=self.writer.status()
+            changed=any(before[k]!=after[k] for k in ("accepted","rejected","capacity",
+                "dropped","write_errors","pruned","queue_depth","spatial_accepted"))
+            response.advisory=("history_incomplete" if changed else result.advisory)
+            response.rate_ratio_available=response.advisory in ("increase","decrease","no_threshold_crossing")
+            response.rate_ratio=result.rate_ratio if response.rate_ratio_available else 0.
+            response.min_events=request.min_events
+            response.ratio_threshold=request.ratio_threshold
+            response.uncertainty="not_estimated"
+            response.exposure_provider=result.exposure_provider
             response.success=True
         except (ValueError,sqlite3.Error,OSError) as exc:
             response.success=False;response.error=str(exc)[:512]

@@ -46,3 +46,23 @@ checks, clock rollback disables admission until explicit new epoch.
 Eleven local SQLite/geometry tests passed including migration and
 retention cascade; actual Humble TF/DDS spatial smoke added, pending CI.
 No physical localized source provider or calibration/HIL verified.
+
+2026-12-29: M6.2 SOFTWARE PASS at bc132d3647b5fdbf759074b93826d9f23d914573.
+PR Humble CI 52491360462, push 52491354322 and native ODAS/YAMNet/speech
+runs 52491360483/52491360432/52491360383 green. Humble job
+162390071205: 658 tests, zero errors/failures/skips, exact-time
+TF/DDS spatial smoke passed delayed/missing pose, distinct independent
+source and bearing, room summaries, clock epoch fence, map partition
+and restart. No physical calibration or HIL claim.
+
+M6.3 implementation pending actual Humble CI: read-only typed pattern
+query with bounded disjoint windows, exact context/class/taxonomy/model,
+independent heard/source place filters, distinct counts and clipped
+event-duration sums, caller-reported exposure (merged intervals) and
+conditional rate-ratio advice with minimum counts and bounded evidence
+IDs. Unknown exposure, incomplete/known lost history and insufficient
+evidence do not generate a change advisory. No persistence schema
+change, automatic source/motion/PDDL facts or statistical confidence
+claim. 19/19 standalone memory tests, including eight new pattern
+tests; 263/263 independent M4 regression tests. Actual DDS/query smoke wired in Humble workflow, not locally
+run because ROS is unavailable. See M6_MEMORY_USAGE.md.

@@ -1,0 +1,44 @@
+# Exact context and class/model required; no silent cross-revision comparison.
+string robot_id
+string instance
+string mode
+string clock_domain
+string clock_epoch
+string map_id
+string map_revision
+string class_label
+string taxonomy_version
+string model_id
+# Either all locations, observer-at-start (heard-in), or independently
+# localized source-at-start (source-in). Never infer location from a bearing.
+uint8 ALL_LOCATIONS=255
+uint8 OBSERVER=0
+uint8 SOURCE=2
+uint8 location_kind
+string zone_id
+# Non-overlapping half-open ranges; baseline must precede current.
+int64 baseline_start_ns
+int64 baseline_end_ns
+int64 current_start_ns
+int64 current_end_ns
+MemoryExposureInterval[<=64] baseline_exposure
+MemoryExposureInterval[<=64] current_exposure
+# Required if exposure is supplied, scoped to this class/model/location.
+# Caller-reported, not authenticated availability or ingestion completeness.
+string exposure_provider
+uint32 min_events
+float64 ratio_threshold
+---
+bool success
+string error
+MemoryWindowStats baseline
+MemoryWindowStats current
+# Query-time advisory only, never proof of a source presence or fault.
+string advisory
+bool rate_ratio_available
+float64 rate_ratio
+uint32 min_events
+float64 ratio_threshold
+# No statistical error model; qualitative limits are explicit.
+string uncertainty
+string exposure_provider
