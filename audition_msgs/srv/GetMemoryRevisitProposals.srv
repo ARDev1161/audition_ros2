@@ -1,0 +1,23 @@
+# Explicit retained row IDs selected by caller, not proof of complete history.
+string robot_id
+string instance
+string mode
+string clock_domain
+string clock_epoch
+string map_id
+string map_revision
+string class_label
+string taxonomy_version
+string model_id
+uint8 OBSERVER=0
+uint8 SOURCE=2
+uint8 location_kind
+uint64[<=100] evidence_ids
+# 1 ns..31 days; expiry 1..60000 ms; max_proposals 1..16.
+int64 lookback_ns
+uint32 ttl_ms
+uint32 max_proposals
+---
+bool success
+string error
+MemoryRevisitProposal[<=16] proposals

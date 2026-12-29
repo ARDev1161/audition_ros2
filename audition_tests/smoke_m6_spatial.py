@@ -14,7 +14,8 @@ from geometry_msgs.msg import TransformStamped
 from rosgraph_msgs.msg import Clock
 from tf2_ros import TransformBroadcaster
 from audition_msgs.msg import CanonicalAcousticEvent, AcousticEvent, MemorySpatialEvidence, MemoryLocation
-from audition_msgs.srv import QueryMemoryEvents, GetMemoryStatus, GetMemoryPlaceSummary
+from audition_msgs.srv import (QueryMemoryEvents, GetMemoryStatus, GetMemoryPlaceSummary,
+                               GetMemoryRevisitProposals, AcceptMemoryRevisitProposal)
 
 
 def run():
@@ -27,6 +28,8 @@ def run():
     query=node.create_client(QueryMemoryEvents,"/audition/memory/query_events")
     status=node.create_client(GetMemoryStatus,"/audition/memory/status")
     summary=node.create_client(GetMemoryPlaceSummary,"/audition/memory/place_summary")
+    revisit=node.create_client(GetMemoryRevisitProposals,"/audition/memory/revisit_proposals")
+    accept_revisit=node.create_client(AcceptMemoryRevisitProposal,"/audition/memory/accept_revisit")
     def until(check,timeout=15):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -44,6 +47,19 @@ def run():
         assert ans.success,ans.error
         return ans.records
     def getstatus():return call(status,GetMemoryStatus.Request())
+    context=dict(robot_id="robot",instance="/audition",mode="replay",
+                 clock_domain="simulation",clock_epoch="e1",map_id="office",map_revision="r1")
+    def propose(ids,kind=MemoryLocation.OBSERVER,**overrides):
+        args=dict(context,class_label="Speech",taxonomy_version="fixture",model_id="fixture",
+                  location_kind=kind,evidence_ids=ids,lookback_ns=20_000_000_000,
+                  ttl_ms=5000,max_proposals=10)
+        args.update(overrides)
+        return call(revisit,GetMemoryRevisitProposals.Request(**args))
+    def accept_proposal(proposal,**overrides):
+        args=dict(context,proposal_id=proposal.proposal_id)
+        args.update(overrides)
+        return call(accept_revisit,AcceptMemoryRevisitProposal.Request(**args))
+
     def publish_clock(sec):
         msg=Clock();msg.clock.sec=sec
         for _ in range(5):
@@ -80,7 +96,7 @@ def run():
             "database_path:="+str(path),"robot_id:=robot","mode:=replay","clock_domain:=simulation",
             "use_sim_time:=true","clock_epoch:="+epoch,"map_id:=office","map_revision:="+revision,
             "observer_frame:=base_link","map_frame:=map","zones_path:="+str(cfg),
-            "metric_provider:=metric-fixture","bearing_provider:=bearing-fixture"],
+            "metric_provider:=metric-fixture","bearing_provider:=bearing-fixture","revisit_enabled:=true"],
             stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
     def stop(proc):
         if proc.poll() is None:
@@ -89,6 +105,7 @@ def run():
             except subprocess.TimeoutExpired:proc.terminate();proc.wait(timeout=5)
     def ready():
         return (query.service_is_ready() and status.service_is_ready() and summary.service_is_ready()
+                and revisit.service_is_ready() and accept_revisit.service_is_ready()
                 and events.get_subscription_count()>0 and evidence.get_subscription_count()>0
                 and clock.get_subscription_count()>0 and node.count_subscribers("/tf")>0)
     with tempfile.TemporaryDirectory() as tmp:
@@ -131,6 +148,9 @@ def run():
                 until(lambda:getstatus().spatial_accepted>=1)
                 row=search(heard_in_zone="kitchen")[0]
                 assert row.bearing.available and not row.source_position.available
+                no_source=propose([old.row_id],MemoryLocation.SOURCE)
+                assert no_source.success and not no_source.proposals
+                assert not propose([old.row_id],MemoryLocation.BEARING).success
                 evidence.publish(location("old-observation",10,"metric-fixture",MemoryLocation.SOURCE))
                 until(lambda:getstatus().spatial_accepted>=2)
                 row=search(heard_in_zone="kitchen",source_in_zone="office")[0]
@@ -141,8 +161,34 @@ def run():
                 places={p.zone_id:(p.heard_in_count,p.source_in_count) for p in counts.places}
                 assert counts.success and counts.events_total==3 and counts.observer_unassigned==1 and counts.source_unassigned==2
                 assert places=={"kitchen":(1,0),"office":(1,1)},places
+                # M6.4: explicit retained event IDs; observer and source are
+                # different proven locations, neither is a navigation goal.
+                observation=propose([old.row_id,old.row_id,missing.row_id,delayed.row_id])
+                assert observation.success,observation.error
+                assert len(observation.proposals)==1
+                o=observation.proposals[0]
+                assert o.location==row.observer and o.reason=="heard_at_observer_pose"
+                assert list(o.evidence_ids)==[old.row_id] and o.mode=="replay"
+                src=propose([old.row_id,missing.row_id],MemoryLocation.SOURCE)
+                assert src.success and len(src.proposals)==1,src.error
+                s=src.proposals[0]
+                assert s.location==row.source_position and s.reason=="independent_source_position"
+                assert s.map_id=="office" and s.map_revision=="r1"
+                assert s.expires_context_ns-s.issued_context_ns==5_000_000_000
+                assert not accept_proposal(s,map_revision="r2").success
+                accepted=accept_proposal(s)
+                assert accepted.success and accepted.proposal==s,accepted.error
+                assert not accept_proposal(s).success,"proposal replay accepted"
+                assert not propose([old.row_id],map_revision="r2").success
+                assert not propose([old.row_id],model_id="other").success
+                expiring=propose([old.row_id],ttl_ms=1000).proposals[0]
+                publish_clock(17)
+                assert not accept_proposal(expiring).success,"expired proposal accepted"
+                pending_proposal=propose([old.row_id],ttl_ms=60000).proposals[0]
                 # ROS simulation rollback invalidates further admission in this epoch.
                 publish_clock(3);until(lambda:getstatus().epoch_invalid)
+                assert not accept_proposal(pending_proposal).success
+                assert not propose([old.row_id]).success
                 events.publish(event(5,"wrong-epoch",3))
                 until(lambda:getstatus().dropped>=1)
                 assert len(search())==3
@@ -150,11 +196,18 @@ def run():
                 cfg.write_text(json.dumps(dict(data,map_revision="r2")))
                 proc=launch(path,cfg,log,"r2","e2");until(ready,60)
                 assert not search(),"old-map history leaked into new partition"
+                publish_clock(15)
+                assert not accept_proposal(pending_proposal).success
                 stop(proc);until(lambda:not query.service_is_ready())
                 cfg.write_text(json.dumps(data))
                 proc=launch(path,cfg,log);until(ready,60)
                 saved=search(heard_in_zone="kitchen",source_in_zone="office")[0]
                 assert saved.row_id==row.row_id and saved.observer==row.observer and saved.source_position==row.source_position
+                publish_clock(18)
+                assert not accept_proposal(pending_proposal).success,"proposal survived process restart"
+                fresh=propose([saved.row_id])
+                assert fresh.success and fresh.proposals and fresh.proposals[0].proposal_id!=pending_proposal.proposal_id
+                print("PASS M6.4 retained evidence, distinct observer/source, no bearing promotion, one-shot acceptance, dual expiry, map/epoch fence and restart")
                 print("PASS M6.2 exact TF, delayed/missing pose, independent source/bearing, place counts, epoch fence, map partition and restart")
             except BaseException:
                 log.flush();log.seek(0);print(log.read());raise

@@ -90,3 +90,24 @@ tests and 263 independent M4 tests. The real DDS smoke now includes a
 recent pre-goal observation deliberately published after acceptance.
 Actual generated ROS messages and DDS acceptance still require Humble CI;
 do not mark the PR gate green until verified. No HIL.
+
+
+2026-12-29: M6.3 and TrackSound regression gate SOFTWARE PASS at
+2a1bfe409b0181f5197fedcc82dd35389acefc52. Actual PR Humble CI
+52510545018 (job 162454926108) and push 52510534303 passed. Humble
+logged 672 tests, zero errors/failures/skips, TrackSound live DDS
+source filter/replay/revocation/feedback/timeout/cancellation PASS,
+M6.2 exact-time graph PASS and M6.3 pattern query PASS. Native
+ODAS/YAMNet/speech 52510545047/52510545172/52510545042 all green.
+
+M6.4 local implementation: opt-in typed revisit query and one-shot
+acknowledgement, exactly scoped retained evidence IDs and completed
+events, independent observer/source evidence with map/frame/provider
+and age checks, deterministic rank/dedup using actual stored locations,
+bounded ephemeral cache and dual-clock expiry, post-query clock and
+retained-evidence revalidation. No command, PDDL fact, automatic goals,
+authorization or inferred current source. Nine new real SQLite tests
+passed (28 memory tests overall); 263 independent M4 regressions pass.
+Extended actual Humble spatial graph with old-map/epoch/restart,
+observer vs source, bearing rejection, one-shot and expiry checks;
+actual M6.4 Humble CI pending. Hardware/field/HIL remain NOT RUN.

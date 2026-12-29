@@ -16,13 +16,16 @@ from rclpy.time import Time
 from rclpy.duration import Duration
 from tf2_ros import Buffer, TransformListener, TransformException
 from audition_msgs.msg import (CanonicalAcousticEvent, MemoryEvent, MemoryLocation,
-                               MemorySpatialEvidence, MemoryPlaceCount, MemoryWindowStats)
-from audition_msgs.srv import QueryMemoryEvents, GetMemoryStatus, GetMemoryPlaceSummary, GetMemoryPatterns
+                               MemorySpatialEvidence, MemoryPlaceCount, MemoryWindowStats,
+                               MemoryRevisitProposal)
+from audition_msgs.srv import (QueryMemoryEvents, GetMemoryStatus, GetMemoryPlaceSummary, GetMemoryPatterns,
+                               GetMemoryRevisitProposals, AcceptMemoryRevisitProposal)
 
 # Source invocation and installed executable both supported, no external DB.
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from memory_store import Context, Event, Writer, Enrichment, query_records, place_summary
 from patterns import Window, analyze
+from revisit import RevisitAdvisor
 from spatial import (Places, Location, OBSERVER, BEARING, SOURCE,
                      observer_location, source_location)
 
@@ -107,6 +110,24 @@ def encode(record,context):
     return out
 
 
+def request_context(request):
+    return Context(request.robot_id,request.instance,request.mode,request.clock_domain,
+                   request.clock_epoch,request.map_id,request.map_revision)
+
+
+def encode_revisit(p):
+    c=p.context
+    return MemoryRevisitProposal(proposal_id=p.proposal_id,
+        robot_id=c.robot_id,instance=c.instance,mode=c.mode,clock_domain=c.clock_domain,
+        clock_epoch=c.epoch,map_id=c.map_id,map_revision=c.map_revision,
+        class_label=p.label,taxonomy_version=p.taxonomy,model_id=p.model,
+        location=encode_location(p.location,p.location.kind),evidence_ids=list(p.evidence_ids),
+        reason=p.reason,oldest_observed_start_ns=p.oldest_observed_start_ns,
+        latest_observed_start_ns=p.latest_observed_start_ns,
+        issued_context_ns=p.issued_context_ns,expires_context_ns=p.expires_context_ns,
+        ttl_ms=p.ttl_ms)
+
+
 class MemoryNode(Node):
     def __init__(self):
         super().__init__("acoustic_memory")
@@ -138,6 +159,12 @@ class MemoryNode(Node):
             raise ValueError("observer TF clock domain must match use_sim_time")
         self.places=Places.load(zone_path,self._memory_context,self.map_frame)
         self.spatial_enabled=bool(self.observer_frame or self.bearing_provider or self.metric_provider)
+        revisit_enabled=param("revisit_enabled",False)
+        if revisit_enabled and (self._memory_context.clock_domain not in ("ros","simulation") or
+                (self._memory_context.clock_domain=="simulation")!=self.get_parameter("use_sim_time").value):
+            raise ValueError("revisit requires matching ROS/simulation clock")
+        self.revisit_advisor=(RevisitAdvisor(self.path,self._memory_context,self.map_frame,self.metric_provider)
+                              if revisit_enabled else None)
         signature=None
         if self.spatial_enabled:
             signature=hashlib.sha256(json.dumps({"frame":self.places.frame,"polygons":self.places.polygons},
@@ -155,7 +182,7 @@ class MemoryNode(Node):
         self._fixed={"database_path","robot_id","mode","clock_domain","clock_epoch",
                      "map_id","map_revision","queue_depth","max_rows","max_sessions",
                      "max_age_s","quota_bytes","use_sim_time","observer_frame","map_frame","bearing_provider",
-                     "metric_provider","zones_path","tf_wait_ms","pending_tf_depth"}
+                     "metric_provider","zones_path","tf_wait_ms","pending_tf_depth","revisit_enabled"}
         limits=dict(queue_depth=param("queue_depth",128),max_rows=param("max_rows",10000),
                     max_sessions=param("max_sessions",2048),max_age_s=param("max_age_s",2592000),
                     quota_bytes=param("quota_bytes",67108864))
@@ -169,6 +196,9 @@ class MemoryNode(Node):
         self.status=self.create_service(GetMemoryStatus,"memory/status",self.on_status)
         self.summary=self.create_service(GetMemoryPlaceSummary,"memory/place_summary",self.on_summary)
         self.patterns=self.create_service(GetMemoryPatterns,"memory/patterns",self.on_patterns)
+        if self.revisit_advisor is not None:
+            self.revisit=self.create_service(GetMemoryRevisitProposals,"memory/revisit_proposals",self.on_revisit)
+            self.revisit_accept=self.create_service(AcceptMemoryRevisitProposal,"memory/accept_revisit",self.on_revisit_accept)
         if self.bearing_provider or self.metric_provider:
             self.evidence_sub=self.create_subscription(MemorySpatialEvidence,"memory/spatial_evidence",self.on_evidence,qos)
         if self.spatial_enabled:
@@ -180,6 +210,7 @@ class MemoryNode(Node):
         current=self.get_clock().now().nanoseconds
         if self.last_ros_ns is not None and current<self.last_ros_ns:
             self.epoch_invalid=True
+            if self.revisit_advisor is not None:self.revisit_advisor.invalidate()
             self.writer.count("dropped",len(self.pending))
             self.pending.clear()
             self.get_logger().error("clock rollback: restart memory with a new clock_epoch")
@@ -326,6 +357,39 @@ class MemoryNode(Node):
             response.ratio_threshold=request.ratio_threshold
             response.uncertainty="not_estimated"
             response.exposure_provider=result.exposure_provider
+            response.success=True
+        except (ValueError,sqlite3.Error,OSError) as exc:
+            response.success=False;response.error=str(exc)[:512]
+        return response
+
+    def revisit_clocks(self):
+        if not self.check_epoch():
+            raise ValueError("memory clock epoch invalid")
+        return self.get_clock().now().nanoseconds,time.monotonic_ns()
+
+    def on_revisit(self,request,response):
+        try:
+            c=request_context(request)
+            now,steady=self.revisit_clocks()
+            proposals=self.revisit_advisor.propose(context=c,evidence_ids=list(request.evidence_ids),
+                label=request.class_label,taxonomy=request.taxonomy_version,model=request.model_id,
+                location_kind=request.location_kind,now_ns=now,steady_ns=steady,
+                lookback_ns=request.lookback_ns,ttl_ms=request.ttl_ms,max_proposals=request.max_proposals,
+                recheck_clock=self.revisit_clocks)
+            response.proposals=[encode_revisit(p) for p in proposals]
+            response.success=True
+        except (ValueError,sqlite3.Error,OSError) as exc:
+            response.success=False;response.error=str(exc)[:512]
+        return response
+
+    def on_revisit_accept(self,request,response):
+        try:
+            c=request_context(request)
+            now,steady=self.revisit_clocks()
+            proposal=self.revisit_advisor.accept(context=c,proposal_id=request.proposal_id,
+                now_ns=now,steady_ns=steady,recheck_clock=self.revisit_clocks)
+            # Acknowledgement only: do not publish a goal, command, or fact.
+            response.proposal=encode_revisit(proposal)
             response.success=True
         except (ValueError,sqlite3.Error,OSError) as exc:
             response.success=False;response.error=str(exc)[:512]

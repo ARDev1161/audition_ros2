@@ -22,6 +22,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/MemoryPlaceCount.msg"
   "msg/MemoryExposureInterval.msg"
   "msg/MemoryWindowStats.msg"
+  "msg/MemoryRevisitProposal.msg"
   "msg/AcousticScene.msg"
   "msg/AttentionTarget.msg"
   "msg/CameraAimProposal.msg"
@@ -53,6 +54,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/GetMemoryStatus.srv"
   "srv/GetMemoryPlaceSummary.srv"
   "srv/GetMemoryPatterns.srv"
+  "srv/GetMemoryRevisitProposals.srv"
+  "srv/AcceptMemoryRevisitProposal.srv"
   DEPENDENCIES std_msgs geometry_msgs builtin_interfaces
 )
 ament_export_dependencies(rosidl_default_runtime)
