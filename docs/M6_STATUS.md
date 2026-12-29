@@ -164,3 +164,18 @@ startup failed because the adapter's `_clients` attribute shadowed
 rclpy.Node's internal client list; actual traceback from create_client
 confirmed this. Rename the adapter callback-group field only; the
 existing untouched graph test remains the acceptance regression.
+
+2026-12-29: M6.5 and core M6 SOFTWARE PASS at
+8e6608dca3db572f66f4960184aee699d3ee7135. Optional actual Humble
+CI 52519196712 (job 162484036823) installed exact PlanSys2 4.0.0
+packages, confirmed base discovery excludes optional package, built
+three selected packages, reported 48 tests (0 errors/failures/skips),
+and actual memory DDS + PlanSys2 graph PASS: read-only, explicit
+one-shot, exact scope, observer not source, typed predicate, dual-clock
+expiry, owned restart retraction, preexisting/unrelated facts preserved.
+PR and push Humble 52519196668/52519187035 both logged 684 tests
+(0 errors/failures/skips) and all existing M6/TrackSound/LookAtSound
+live DDS regressions PASS. Native ODAS/YAMNet/speech
+52519196638/52519196775/52519196625 all green. Core M6 awaits owner
+review in draft PR #4. M6.6 optional remains unstarted; no main merge,
+physical HIL or field calibration acceptance.

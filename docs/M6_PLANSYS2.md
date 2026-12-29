@@ -109,6 +109,10 @@ No exact external TTL or safety guarantee is claimed. The lease table
 is bounded to 64 entries and reconciliation sweeps handle at most four
 entries fairly per tick; RPC waits are bounded.
 
-**Acceptance status:** local Python policy and actual on-disk journal
-tests pass. The optional real ROS/PlanSys2 graph is wired into CI but
-has not yet completed. The base dependency graph is unchanged.
+**Acceptance status: SOFTWARE PASS** at `8e6608dca3db572f66f4960184aee699d3ee7135`.
+[Optional Humble CI 52519196712](https://github.com/ARDev1161/audition_ros2/actions/runs/52519196712)
+verified exact PlanSys2 4.0.0 package installation, base discovery without
+the adapter, 48 build/test results with zero errors/failures/skips and
+the real DDS/PlanSys2 graph including dual-clock expiry, restart and
+ownership. Both standard Humble CI runs and all three native integration
+workflows passed. No physical robot/field acceptance or motion claim.
