@@ -12,8 +12,11 @@ def generate_launch_description():
     args=[DeclareLaunchArgument(name) for name in required]
     args.append(DeclareLaunchArgument("audition_namespace",default_value="audition"))
     args.append(DeclareLaunchArgument("use_sim_time",default_value="false"))
+    optional={"observer_frame":"","map_frame":"map","zones_path":"",
+              "bearing_provider":"","metric_provider":""}
+    args.extend(DeclareLaunchArgument(name,default_value=value) for name,value in optional.items())
     parameters={name:ParameterValue(LaunchConfiguration(name),value_type=str)
-                for name in required}
+                for name in (*required,*optional)}
     parameters["use_sim_time"]=ParameterValue(LaunchConfiguration("use_sim_time"),value_type=bool)
     return LaunchDescription(args+[Node(package="audition_memory",executable="memory_node",
         namespace=LaunchConfiguration("audition_namespace"),parameters=[parameters],

@@ -10,6 +10,7 @@ import queue
 import sqlite3
 import threading
 import time
+from spatial import Location, OBSERVER, BEARING, SOURCE
 
 STARTED, UPDATED, ENDED, CANCELLED = range(4)
 U64_MAX = (1 << 64) - 1
@@ -90,24 +91,73 @@ class Record:
     started_seen: bool
     first_ingest_ns: int
     last_ingest_ns: int
+    observer: Location | None = None
+    bearing: Location | None = None
+    source: Location | None = None
 
 
-def query_records(path, context, *, after_id=0, limit=MAX_PAGE, session="", class_label=""):
+def _location(payload):
+    if payload is None:return None
+    data=json.loads(payload)
+    for key in ("vector","origin","orientation","covariance"):data[key]=tuple(data[key])
+    return Location(**data)
+
+
+def query_records(path, context, *, after_id=0, limit=MAX_PAGE, session="", class_label="",
+                  heard_in_zone="", source_in_zone=""):
     if type(after_id) is not int or not 0<=after_id<(1<<63) or not 1<=limit<=MAX_PAGE:
         raise ValueError("invalid page")
-    if not text_ok(session,False) or not text_ok(class_label,False):
+    if not all(text_ok(v,False) for v in (session,class_label,heard_in_zone,source_in_zone)):
         raise ValueError("invalid filter")
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro", uri=True, timeout=.25)) as db:
-        rows=db.execute("""SELECT id,payload,started,first_ingest,last_ingest FROM events
-            WHERE context=? AND id>? AND (?='' OR session=?) AND (?='' OR label=?)
-            ORDER BY id LIMIT ?""",(context.key(),after_id,session,session,class_label,class_label,limit)).fetchall()
-    return [Record(r[0],Event(**json.loads(r[1])),bool(r[2]),r[3],r[4]) for r in rows]
+        rows=db.execute("""SELECT e.id,e.payload,e.started,e.first_ingest,e.last_ingest,
+            o.payload,b.payload,s.payload FROM events e
+            LEFT JOIN spatial o ON o.event_row=e.id AND o.kind=0
+            LEFT JOIN spatial b ON b.event_row=e.id AND b.kind=1
+            LEFT JOIN spatial s ON s.event_row=e.id AND s.kind=2
+            WHERE e.context=? AND e.id>? AND (?='' OR e.session=?) AND (?='' OR e.label=?)
+            AND (?='' OR o.zone=?) AND (?='' OR s.zone=?)
+            ORDER BY e.id LIMIT ?""",(context.key(),after_id,session,session,class_label,class_label,
+                  heard_in_zone,heard_in_zone,source_in_zone,source_in_zone,limit)).fetchall()
+    return [Record(r[0],Event(**json.loads(r[1])),bool(r[2]),r[3],r[4],
+                   _location(r[5]),_location(r[6]),_location(r[7])) for r in rows]
+
+
+def place_summary(path,context,class_label=""):
+    if not text_ok(class_label,False):raise ValueError("invalid class filter")
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=.25)) as db:
+        db.execute("BEGIN")
+        total=db.execute("SELECT count(*) FROM events WHERE context=? AND (?='' OR label=?)",
+                         (context.key(),class_label,class_label)).fetchone()[0]
+        rows=db.execute("""SELECT p.kind,p.zone,count(*) FROM spatial p JOIN events e ON p.event_row=e.id
+            WHERE e.context=? AND (?='' OR e.label=?) AND p.kind IN (0,2) AND p.zone<>''
+            GROUP BY p.kind,p.zone LIMIT 513""",(context.key(),class_label,class_label)).fetchall()
+    if len(rows)>512:raise ValueError("too many historical zone groups")
+    counts={};assigned={OBSERVER:0,SOURCE:0}
+    for kind,zone,count in rows:
+        counts.setdefault(zone,[0,0])[int(kind==SOURCE)]=count;assigned[kind]+=count
+    return total,counts,total-assigned[OBSERVER],total-assigned[SOURCE]
+
+
+@dataclass(frozen=True)
+class Enrichment:
+    context_key:str
+    session:str
+    event_id:str
+    source_id:str
+    source_generation:int
+    location:Location
+
+    def valid(self):
+        return (all(text_ok(v) for v in (self.session,self.event_id,self.source_id)) and
+                uint_ok(self.source_generation) and isinstance(self.location,Location) and
+                self.location.kind in (BEARING,SOURCE) and self.location.valid())
 
 
 class Store:
     """One writer connection; independent read snapshot per bounded query."""
     def __init__(self,path,context,*,max_rows=10000,max_sessions=2048,max_age_s=30*86400,
-                 quota_bytes=64*1024*1024):
+                 quota_bytes=64*1024*1024,spatial_signature=None):
         if not (1<=max_rows<=1000000 and 1<=max_sessions<=100000 and
                 1<=max_age_s<=3650*86400 and 1024*1024<=quota_bytes<=4*1024**3):
             raise ValueError("invalid retention limits")
@@ -131,7 +181,7 @@ class Store:
         self.db=sqlite3.connect(self.path,timeout=.5,isolation_level=None)
         try:
             version=self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0,1):
+            if version not in (0,1,2):
                 raise ValueError("unsupported memory schema version")
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=FULL")
@@ -161,6 +211,25 @@ class Store:
                     PRAGMA user_version=1;
                     COMMIT;
                 """)
+            if version in (0,1):
+                self.db.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE spatial(
+                        event_row INTEGER NOT NULL, kind INTEGER NOT NULL, zone TEXT NOT NULL,
+                        payload TEXT NOT NULL, PRIMARY KEY(event_row,kind),
+                        FOREIGN KEY(event_row) REFERENCES events(id) ON DELETE CASCADE);
+                    CREATE INDEX spatial_zone ON spatial(kind,zone,event_row);
+                    CREATE TABLE spatial_context(context TEXT PRIMARY KEY, signature TEXT NOT NULL);
+                    PRAGMA user_version=2;
+                    COMMIT;
+                """)
+            if spatial_signature is not None:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("INSERT OR IGNORE INTO spatial_context VALUES(?,?)",(self.key,spatial_signature))
+                old=self.db.execute("SELECT signature FROM spatial_context WHERE context=?",(self.key,)).fetchone()[0]
+                if old!=spatial_signature:
+                    raise ValueError("spatial config changed without a new map revision/context")
+                self.db.execute("COMMIT")
         except BaseException:
             self.close()
             raise
@@ -195,8 +264,35 @@ class Store:
             raise
         self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
 
-    def admit(self,event):
-        if not isinstance(event,Event) or not event.valid():
+    def _insert_location(self,row,location):
+        return self.db.execute("INSERT OR IGNORE INTO spatial VALUES(?,?,?,?)",
+            (row,location.kind,location.zone,json.dumps(asdict(location)))).rowcount
+
+    def attach(self,evidence):
+        if not isinstance(evidence,Enrichment) or not evidence.valid() or evidence.context_key!=self.key:
+            return "spatial_rejected"
+        if self.physical_bytes()>=self.quota_bytes:return "capacity"
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            row=self.db.execute("SELECT id,payload FROM events WHERE context=? AND session=? AND event_id=?",
+                (self.key,evidence.session,evidence.event_id)).fetchone()
+            if row is None:
+                self.db.execute("ROLLBACK");return "spatial_rejected"
+            event=Event(**json.loads(row[1]))
+            if (event.source_id!=evidence.source_id or event.source_generation!=evidence.source_generation or
+                    event.observed_start_ns!=evidence.location.stamp_ns):
+                self.db.execute("ROLLBACK");return "spatial_rejected"
+            count=self._insert_location(row[0],evidence.location)
+            self.db.execute("COMMIT")
+            return "spatial_accepted" if count else "spatial_duplicate"
+        except BaseException:
+            if self.db.in_transaction:self.db.execute("ROLLBACK")
+            raise
+
+    def admit(self,event,observer=None):
+        if (not isinstance(event,Event) or not event.valid() or
+                (observer is not None and (not isinstance(observer,Location) or
+                 observer.kind!=OBSERVER or not observer.valid() or observer.stamp_ns!=event.observed_start_ns))):
             return "rejected"
         if self.physical_bytes()>=self.quota_bytes:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -240,13 +336,16 @@ class Store:
                     if self.db.execute("SELECT count(*) FROM events").fetchone()[0]>=self.max_rows:
                         self.db.execute("ROLLBACK")
                         return "capacity"
-                self.db.execute("""INSERT INTO events(context,session,event_id,label,payload,
+                inserted=self.db.execute("""INSERT INTO events(context,session,event_id,label,payload,
                     started,transition,first_ingest,last_ingest) VALUES(?,?,?,?,?,?,?,?,?)""",
                     (self.key,event.session,event.event_id,event.class_label,json.dumps(asdict(event)),
                     int(event.transition==STARTED),event.transition,now,now))
+                row_id=inserted.lastrowid
             else:
                 self.db.execute("UPDATE events SET payload=?,transition=?,last_ingest=? WHERE id=?",
                                (json.dumps(asdict(event)),event.transition,now,old[0]))
+                row_id=old[0]
+            if observer is not None:self._insert_location(row_id,observer)
             self.db.execute("UPDATE streams SET cursor=? WHERE context=? AND session=?",
                             (seq,self.key,event.session))
             self.db.execute("COMMIT")
@@ -269,7 +368,7 @@ class Writer:
         self._ready=threading.Event()
         self._closed=threading.Event()
         self._counts=dict(accepted=0,rejected=0,duplicate=0,capacity=0,dropped=0,
-                          write_errors=0,pruned=0)
+                          write_errors=0,pruned=0,spatial_accepted=0,spatial_rejected=0,spatial_duplicate=0)
         self._error=""
         self._thread=threading.Thread(target=self._run,args=(limits,),daemon=False)
         self._thread.start()
@@ -278,7 +377,10 @@ class Writer:
             self._thread.join()
             raise RuntimeError(self._error)
 
-    def submit(self,event):
+    def count(self,name,count=1):
+        with self._lock:self._counts[name]+=count
+
+    def submit(self,event,observer=None):
         # Validate the bounded copy first: malformed oversized payloads never
         # occupy queue slots. No database I/O under this lock.
         with self._lock:
@@ -289,11 +391,20 @@ class Writer:
                 self._counts["rejected"]+=1
                 return False
             try:
-                self._q.put_nowait(event)
+                self._q.put_nowait((event,observer))
                 return True
             except queue.Full:
                 self._counts["dropped"]+=1
                 return False
+
+    def submit_enrichment(self,evidence):
+        with self._lock:
+            if self._closed.is_set():
+                self._counts["dropped"]+=1;return False
+            if not isinstance(evidence,Enrichment) or not evidence.valid():
+                self._counts["spatial_rejected"]+=1;return False
+            try:self._q.put_nowait(evidence);return True
+            except queue.Full:self._counts["dropped"]+=1;return False
 
     def _run(self,limits):
         try:
@@ -309,7 +420,7 @@ class Writer:
                 try: event=self._q.get(timeout=.1)
                 except queue.Empty: event=None
                 try:
-                    outcome=store.admit(event) if event is not None else None
+                    outcome=(store.attach(event) if isinstance(event,Enrichment) else store.admit(*event)) if event is not None else None
                     with self._lock:
                         if outcome: self._counts[outcome]+=1
                     if time.monotonic()>=next_cleanup:

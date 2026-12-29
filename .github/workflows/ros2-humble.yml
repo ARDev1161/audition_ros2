@@ -105,6 +105,7 @@ jobs:
             ros-humble-diagnostic-msgs \
             ros-humble-visualization-msgs \
             ros-humble-tf2-ros \
+            ros-humble-tf2-ros-py \
             ros-humble-rclpy \
             ros-humble-action-msgs \
             ros-humble-rclcpp \
@@ -721,6 +722,15 @@ jobs:
             cat /tmp/audition_m6_scene.log
             exit 1
           fi
+
+      - name: M6.2 exact-time spatial memory ROS graph
+        shell: bash
+        run: |
+          set -eo pipefail
+          export ROS_DOMAIN_ID=131
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          python3 audition_tests/smoke_m6_spatial.py
 
       - name: Smoke no-ODAS mono semantic route over ROS graph
         shell: bash

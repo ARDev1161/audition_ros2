@@ -3,16 +3,27 @@
 from pathlib import Path
 import sys
 import sqlite3
+import time
+import json
+import hashlib
+from collections import deque
 
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from audition_msgs.msg import CanonicalAcousticEvent, MemoryEvent
-from audition_msgs.srv import QueryMemoryEvents, GetMemoryStatus
+from rclpy.clock import Clock, ClockType
+from rclpy.time import Time
+from rclpy.duration import Duration
+from tf2_ros import Buffer, TransformListener, TransformException
+from audition_msgs.msg import (CanonicalAcousticEvent, MemoryEvent, MemoryLocation,
+                               MemorySpatialEvidence, MemoryPlaceCount)
+from audition_msgs.srv import QueryMemoryEvents, GetMemoryStatus, GetMemoryPlaceSummary
 
 # Source invocation and installed executable both supported, no external DB.
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from memory_store import Context, Event, Writer, query_records
+from memory_store import Context, Event, Writer, Enrichment, query_records, place_summary
+from spatial import (Places, Location, OBSERVER, BEARING, SOURCE,
+                     observer_location, source_location)
 
 
 def ns(time):
@@ -29,6 +40,33 @@ def decode(envelope):
                  e.source_generation,e.class_label,e.taxonomy_version,e.model_id,
                  e.header.frame_id,ns(e.header.stamp),ns(e.observed_start),ns(e.observed_end),
                  e.transition,e.score_kind,e.score,e.termination_reason)
+
+
+def xyz(value):
+    return (value.x,value.y,value.z)
+
+
+def encode_location(value,kind):
+    out=MemoryLocation()
+    out.kind=kind
+    if value is None:
+        out.zone_status="unobserved"
+        return out
+    out.available=True
+    stamp(out.header.stamp,value.stamp_ns)
+    out.header.frame_id=value.frame
+    out.provider_id=value.provider
+    out.method=value.method
+    out.position_or_direction.x,out.position_or_direction.y,out.position_or_direction.z=value.vector
+    if value.origin:
+        out.bearing_origin.x,out.bearing_origin.y,out.bearing_origin.z=value.origin
+    if value.orientation:
+        out.orientation.x,out.orientation.y,out.orientation.z,out.orientation.w=value.orientation
+    out.covariance_known=bool(value.covariance)
+    if value.covariance:out.covariance=list(value.covariance)
+    out.zone_id=value.zone
+    out.zone_status=value.zone_status
+    return out
 
 
 def encode(record,context):
@@ -62,6 +100,9 @@ def encode(record,context):
     msg.score_kind=e.score_kind
     msg.score=e.score
     msg.termination_reason=e.reason
+    out.observer=encode_location(record.observer,OBSERVER)
+    out.bearing=encode_location(record.bearing,BEARING)
+    out.source_position=encode_location(record.source,SOURCE)
     return out
 
 
@@ -81,16 +122,43 @@ class MemoryNode(Node):
         self._memory_context.key()
         if self.get_parameter("use_sim_time").value and self._memory_context.clock_domain!="simulation":
             raise ValueError("use_sim_time requires explicit simulation clock context")
+        self.observer_frame=param("observer_frame","")
+        self.map_frame=param("map_frame","map")
+        self.bearing_provider=param("bearing_provider","")
+        self.metric_provider=param("metric_provider","")
+        zone_path=param("zones_path","")
+        self.tf_wait=param("tf_wait_ms",350)/1000.
+        self.pending_max=param("pending_tf_depth",128)
+        if not (0<=self.tf_wait<=2 and 1<=self.pending_max<=4096):
+            raise ValueError("invalid TF wait or pending queue limit")
+        if not self.map_frame or (self.observer_frame and self._memory_context.clock_domain not in ("ros","simulation")):
+            raise ValueError("observer TF requires explicit ROS/simulation clock and map frame")
+        if self.observer_frame and ((self._memory_context.clock_domain=="simulation")!=self.get_parameter("use_sim_time").value):
+            raise ValueError("observer TF clock domain must match use_sim_time")
+        self.places=Places.load(zone_path,self._memory_context,self.map_frame)
+        self.spatial_enabled=bool(self.observer_frame or self.bearing_provider or self.metric_provider)
+        signature=None
+        if self.spatial_enabled:
+            signature=hashlib.sha256(json.dumps({"frame":self.places.frame,"polygons":self.places.polygons},
+                        sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        self.pending=deque()
+        self.epoch_invalid=False
+        self.last_ros_ns=None
+        self.tf_buffer=None
+        if self.observer_frame:
+            self.tf_buffer=Buffer(cache_time=Duration(seconds=15.))
+            self.tf_listener=TransformListener(self.tf_buffer,self,spin_thread=False)
         # Node parameters are startup-only: prevent context and retention changes
         # from taking effect partially while the writer is live.
         from rcl_interfaces.msg import SetParametersResult
         self._fixed={"database_path","robot_id","mode","clock_domain","clock_epoch",
                      "map_id","map_revision","queue_depth","max_rows","max_sessions",
-                     "max_age_s","quota_bytes","use_sim_time"}
+                     "max_age_s","quota_bytes","use_sim_time","observer_frame","map_frame","bearing_provider",
+                     "metric_provider","zones_path","tf_wait_ms","pending_tf_depth"}
         limits=dict(queue_depth=param("queue_depth",128),max_rows=param("max_rows",10000),
                     max_sessions=param("max_sessions",2048),max_age_s=param("max_age_s",2592000),
                     quota_bytes=param("quota_bytes",67108864))
-        self.writer=Writer(self.path,self._memory_context,**limits)
+        self.writer=Writer(self.path,self._memory_context,spatial_signature=signature,**limits)
         self.add_on_set_parameters_callback(
             lambda params: SetParametersResult(successful=not any(p.name in self._fixed for p in params),
             reason="memory context and limits are startup-only"))
@@ -98,21 +166,122 @@ class MemoryNode(Node):
         self.sub=self.create_subscription(CanonicalAcousticEvent,"canonical_events",self.on_event,qos)
         self.query=self.create_service(QueryMemoryEvents,"memory/query_events",self.on_query)
         self.status=self.create_service(GetMemoryStatus,"memory/status",self.on_status)
+        self.summary=self.create_service(GetMemoryPlaceSummary,"memory/place_summary",self.on_summary)
+        if self.bearing_provider or self.metric_provider:
+            self.evidence_sub=self.create_subscription(MemorySpatialEvidence,"memory/spatial_evidence",self.on_evidence,qos)
+        if self.spatial_enabled:
+            self.drain_timer=self.create_timer(.02,self.drain,clock=Clock(clock_type=ClockType.STEADY_TIME))
+
+    def check_epoch(self):
+        if self.epoch_invalid:return False
+        if self._memory_context.clock_domain not in ("ros","simulation"):return True
+        current=self.get_clock().now().nanoseconds
+        if self.last_ros_ns is not None and current<self.last_ros_ns:
+            self.epoch_invalid=True
+            self.writer.count("dropped",len(self.pending))
+            self.pending.clear()
+            self.get_logger().error("clock rollback: restart memory with a new clock_epoch")
+            return False
+        self.last_ros_ns=current
+        return True
 
     def on_event(self,msg):
-        self.writer.submit(decode(msg))
+        event=decode(msg)
+        if not self.check_epoch():
+            self.writer.count("dropped");return
+        if not event.valid():
+            self.writer.count("rejected");return
+        if not self.observer_frame:
+            self.writer.submit(event);return
+        if len(self.pending)>=self.pending_max:
+            self.writer.count("dropped");return
+        self.pending.append((event,time.monotonic()+self.tf_wait))
+        self.drain()
+
+    def observer_at(self,event):
+        if not self.tf_buffer or event.observed_start_ns<=0:return None
+        try:
+            transform=self.tf_buffer.lookup_transform(self.map_frame,self.observer_frame,
+                         Time(nanoseconds=event.observed_start_ns,clock_type=ClockType.ROS_TIME),
+                         timeout=Duration(seconds=0.))
+        except TransformException:
+            return None
+        if (transform.header.frame_id!=self.map_frame or transform.child_frame_id!=self.observer_frame or
+                ns(transform.header.stamp)!=event.observed_start_ns):
+            return None
+        q=transform.transform.rotation
+        return observer_location(event.observed_start_ns,self.map_frame,xyz(transform.transform.translation),
+                                 (q.x,q.y,q.z,q.w),self.places)
+
+    def drain(self):
+        if not self.check_epoch():return
+        # Preserve canonical publication order, including evidence received
+        # after a pending event. Never block DDS on unavailable historical TF.
+        for _ in range(16):
+            if not self.pending:return
+            value,deadline=self.pending[0]
+            if isinstance(value,Enrichment):
+                self.pending.popleft()
+                self.writer.submit_enrichment(value)
+                continue
+            observer=self.observer_at(value)
+            if observer is None and value.observed_start_ns>0 and time.monotonic()<deadline:return
+            self.pending.popleft()
+            self.writer.submit(value,observer)
+
+    def on_evidence(self,msg):
+        if not self.check_epoch():
+            self.writer.count("spatial_rejected");return
+        c=self._memory_context;v=msg.location
+        if ((msg.robot_id,msg.instance,msg.mode,msg.clock_domain,msg.clock_epoch,msg.map_id,msg.map_revision)!=
+                (c.robot_id,c.instance,c.mode,c.clock_domain,c.epoch,c.map_id,c.map_revision) or not v.available):
+            self.writer.count("spatial_rejected");return
+        loc=None
+        stamp_ns=ns(v.header.stamp)
+        if v.kind==SOURCE and self.metric_provider and v.provider_id==self.metric_provider and v.covariance_known:
+            loc=source_location(stamp_ns,v.header.frame_id,v.provider_id,v.method,
+                                xyz(v.position_or_direction),tuple(v.covariance),self.places)
+        elif v.kind==BEARING and self.bearing_provider and v.provider_id==self.bearing_provider:
+            loc=Location(BEARING,stamp_ns,v.header.frame_id,v.provider_id,v.method,
+                         xyz(v.position_or_direction),origin=xyz(v.bearing_origin),
+                         covariance=tuple(v.covariance) if v.covariance_known else ())
+        if loc is None or not loc.valid():
+            self.writer.count("spatial_rejected");return
+        evidence=Enrichment(c.key(),msg.scene_session_id,msg.event_id,msg.source_id,msg.source_generation,loc)
+        if not evidence.valid():
+            self.writer.count("spatial_rejected");return
+        if self.observer_frame:
+            if len(self.pending)>=self.pending_max:
+                self.writer.count("dropped");return
+            self.pending.append((evidence,time.monotonic()))
+            self.drain()
+        else:self.writer.submit_enrichment(evidence)
 
     def on_query(self,request,response):
         try:
             rows=query_records(self.path,self._memory_context,after_id=request.after_row_id,
                                limit=request.limit,session=request.scene_session_id,
-                               class_label=request.class_label)
+                               class_label=request.class_label,heard_in_zone=request.heard_in_zone,
+                               source_in_zone=request.source_in_zone)
             response.records=[encode(row,self._memory_context) for row in rows]
             response.next_after_row_id=rows[-1].row_id if rows else request.after_row_id
             response.success=True
         except (ValueError,sqlite3.Error,OSError) as exc:
             response.success=False
             response.error=str(exc)[:512]
+        return response
+
+    def on_summary(self,request,response):
+        try:
+            total,counts,missing_observer,missing_source=place_summary(self.path,self._memory_context,request.class_label)
+            response.places=[MemoryPlaceCount(zone_id=zone,heard_in_count=counts.get(zone,[0,0])[0],
+                              source_in_count=counts.get(zone,[0,0])[1]) for zone in sorted(set(self.places.polygons)|set(counts))]
+            response.events_total=total
+            response.observer_unassigned=missing_observer
+            response.source_unassigned=missing_source
+            response.success=True
+        except (ValueError,sqlite3.Error,OSError) as exc:
+            response.success=False;response.error=str(exc)[:512]
         return response
 
     def on_status(self,request,response):
@@ -122,9 +291,18 @@ class MemoryNode(Node):
             try: total+=Path(str(self.path)+suffix).stat().st_size
             except FileNotFoundError: pass
         response.database_bytes=total
+        response.pending_tf=len(self.pending)
+        response.epoch_invalid=self.epoch_invalid
         return response
 
     def destroy_node(self):
+        # Do not wait for late TF at shutdown. Flush bounded pending events
+        # in their original order, with missing observer if not yet available.
+        if not self.epoch_invalid:
+            while self.pending:
+                value,_=self.pending.popleft()
+                if isinstance(value,Enrichment):self.writer.submit_enrichment(value)
+                else:self.writer.submit(value,self.observer_at(value))
         self.writer.close()
         super().destroy_node()
 

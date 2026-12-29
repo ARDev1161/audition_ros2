@@ -28,3 +28,21 @@ partition attribute shadowed the read-only rclpy.Node.context property.
 Use a distinct _memory_context attribute; leave the ROS lifecycle context
 untouched. Existing real-graph smoke remains the regression gate; the
 re-run is pending.
+
+2026-12-29: M6.1 SOFTWARE PASS at 8055e181f8f5d0f7eb53a582fdfc6ede5ba10de8.
+PR Humble CI 52481494995 and push CI 52481488011 both green;
+Humble job 162356915976 ran 654 tests, zero errors/failures/skips,
+and the actual canonical C++ scene -> DDS -> SQLite -> query/restart
+smoke printed PASS. All three native ODAS/YAMNet/Sherpa+Whisper
+integration workflows passed. Hardware/field acceptance remains NOT RUN.
+
+M6.2 local implementation: version-2 migration, exact observed-start
+TF2 pose with bounded ordered pending queue and no latest fallback,
+revision-scoped polygons and separate optional exact-identity evidence
+contract for operator-configured independent bearing/metric providers.
+History keeps immutable first valid evidence per kind, independent
+heard-in/source-in search and place counts; covariance/two-sigma boundary
+checks, clock rollback disables admission until explicit new epoch.
+Eleven local SQLite/geometry tests passed including migration and
+retention cascade; actual Humble TF/DDS spatial smoke added, pending CI.
+No physical localized source provider or calibration/HIL verified.

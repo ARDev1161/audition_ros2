@@ -9,6 +9,8 @@
   <depend>audition_msgs</depend>
   <depend>rclpy</depend>
   <depend>rcl_interfaces</depend>
+  <depend>tf2_ros_py</depend>
+  <depend>geometry_msgs</depend>
   <test_depend>ament_cmake_pytest</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

@@ -1,0 +1,3 @@
+string zone_id
+uint64 heard_in_count
+uint64 source_in_count

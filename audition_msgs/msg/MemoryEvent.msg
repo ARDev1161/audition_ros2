@@ -11,3 +11,6 @@ bool started_seen
 int64 first_ingest_unix_ns
 int64 last_ingest_unix_ns
 CanonicalAcousticEvent canonical
+MemoryLocation observer
+MemoryLocation bearing
+MemoryLocation source_position

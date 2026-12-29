@@ -3,6 +3,8 @@ uint64 after_row_id
 uint32 limit
 string scene_session_id
 string class_label
+string heard_in_zone
+string source_in_zone
 ---
 bool success
 string error
